@@ -58,11 +58,15 @@ spec:
               echo "Setting up RBAC..."
               /app/goravel-app artisan rbac:setup < /dev/null || true
               {{- if .Values.migrations.createAdmin }}
-              echo "Creating admin user..."
-              /app/goravel-app artisan user:create-admin \
-                --name="${ADMIN_NAME}" \
-                --email="${ADMIN_EMAIL}" \
-                --password="${ADMIN_PASSWORD}" < /dev/null || true
+              if [ -n "${ADMIN_PASSWORD}" ]; then
+                echo "Creating admin user..."
+                /app/goravel-app artisan user:create-admin \
+                  --name="${ADMIN_NAME}" \
+                  --email="${ADMIN_EMAIL}" \
+                  --password="${ADMIN_PASSWORD}" < /dev/null || true
+              else
+                echo "ADMIN_PASSWORD not set; skipping admin user creation."
+              fi
               {{- end }}
               echo "Database setup complete!"
           envFrom:

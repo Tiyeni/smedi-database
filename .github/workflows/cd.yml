@@ -189,6 +189,14 @@ jobs:
 
       - name: Deploy with Helm
         id: helm-deploy
+        # Secrets are passed through env (not inlined into the script) and quoted,
+        # so values containing shell metacharacters are not interpreted.
+        env:
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          APP_KEY: ${{ secrets.APP_KEY }}
+          REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
         run: |
           helm upgrade --install goravel-blog ./helm/goravel-blog \
             --namespace ${{ needs.setup.outputs.namespace }} \
@@ -198,10 +206,11 @@ jobs:
             --set image.tag=${{ needs.setup.outputs.image_tag }} \
             --set imagePullSecrets[0].name=dockerhub-secret \
             --set app.version=${{ needs.setup.outputs.app_version }} \
-            --set app.database.password=${{ secrets.DB_PASSWORD }} \
-            --set app.jwt.secret=${{ secrets.JWT_SECRET }} \
-            --set app.key=${{ secrets.APP_KEY }} \
-            --set app.redis.password=${{ secrets.REDIS_PASSWORD }} \
+            --set-string "app.database.password=${DB_PASSWORD}" \
+            --set-string "app.jwt.secret=${JWT_SECRET}" \
+            --set-string "app.key=${APP_KEY}" \
+            --set-string "app.redis.password=${REDIS_PASSWORD}" \
+            --set-string "app.admin.password=${ADMIN_PASSWORD}" \
             --wait \
             --timeout 10m \
             --atomic

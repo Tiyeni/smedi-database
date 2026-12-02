@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/goravel/framework/contracts/http"
@@ -10,6 +11,17 @@ import (
 	"smedi-sme-db/app/contracts"
 	"smedi-sme-db/app/models"
 )
+
+// notificationSortColumns maps the sort values accepted from clients to real columns.
+var notificationSortColumns = map[string]string{
+	"created_at": "created_at",
+	"updated_at": "updated_at",
+	"priority":   "priority",
+	"is_read":    "is_read",
+	"read_at":    "read_at",
+	"type":       "type",
+	"title":      "title",
+}
 
 type NotificationService struct {
 	*contracts.BaseCrudService
@@ -52,13 +64,17 @@ func (s *NotificationService) GetUserNotifications(userID uint, request contract
 		query = query.Where("title ILIKE ? OR message ILIKE ?", searchPattern, searchPattern)
 	}
 
-	// Apply sorting
-	if request.Sort == "" {
-		request.Sort = "created_at"
-		request.Direction = "DESC"
+	// Apply sorting. Sort and direction come from the query string and are
+	// interpolated into ORDER BY, so both must be allow-listed.
+	sortColumn, ok := notificationSortColumns[request.Sort]
+	if !ok {
+		sortColumn = "created_at"
 	}
-	orderClause := fmt.Sprintf("%s %s", request.Sort, request.Direction)
-	query = query.Order(orderClause)
+	direction := "DESC"
+	if strings.EqualFold(request.Direction, "ASC") {
+		direction = "ASC"
+	}
+	query = query.Order(fmt.Sprintf("%s %s", sortColumn, direction))
 
 	// Get total count
 	total, _ := query.Model(&models.Notification{}).Count()

@@ -393,3 +393,39 @@ func (s *SmeTenancyTestSuite) TestAmendmentsOnlyForOwnSme() {
 	})
 	s.Equal(http.StatusCreated, status, "%v", body)
 }
+
+func (s *SmeTenancyTestSuite) TestRoleManagerCannotGrantPermissions() {
+	const email = "role-manager@example.com"
+	q := facades.Orm().Query()
+	defer func() {
+		q.Exec("DELETE FROM user_roles WHERE user_id IN (SELECT id FROM users WHERE email = ?)", email)
+		q.Exec("DELETE FROM users WHERE email = ?", email)
+		q.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE slug = 'role-manager')")
+		q.Exec("DELETE FROM roles WHERE slug = 'role-manager'")
+		q.Exec("DELETE FROM permissions WHERE slug = 'roles_update'")
+	}()
+
+	role := &models.Role{Name: "Role Manager", Slug: "role-manager", Level: 80, IsActive: true}
+	s.Require().Nil(q.Create(role))
+	perm := &models.Permission{Name: "roles_update", Slug: "roles_update", Scope: "by_all"}
+	s.Require().Nil(q.Create(perm))
+	s.Require().Nil(helpers.AssignPermissionToRole(role, perm, "by_all"))
+	_, err := helpers.SetupJWTUser(email, "password", role)
+	s.Require().Nil(err)
+
+	cookie := s.login(email, "password")
+	s.Require().NotNil(cookie)
+
+	payload, _ := json.Marshal(map[string]interface{}{"role_id": role.ID, "service": "smes", "action": "delete"})
+	req, _ := http.NewRequest("POST", s.server.URL+"/api/permissions/assign", bytes.NewBuffer(payload))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(cookie)
+	resp, err := s.client.Do(req)
+	s.Require().Nil(err)
+	resp.Body.Close()
+	s.Equal(http.StatusForbidden, resp.StatusCode)
+
+	count, err := q.Table("role_permissions").Where("role_id = ?", role.ID).Count()
+	s.Nil(err)
+	s.Equal(int64(1), count, "only the original roles_update grant")
+}

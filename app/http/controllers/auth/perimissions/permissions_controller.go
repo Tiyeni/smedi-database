@@ -51,10 +51,18 @@ func (c *PermissionsController) Assign(ctx http.Context) http.Response {
 
 	// Check scoped permissions - user needs permission to update this specific role
 	scopedHelper := auth.GetScopedPermissionHelper()
-	_, err = scopedHelper.RequireScopedPermission(ctx, auth.ServiceRoles, auth.PermissionUpdate, &role)
+	currentUser, err := scopedHelper.RequireScopedPermission(ctx, auth.ServiceRoles, auth.PermissionUpdate, &role)
 	if err != nil {
 		return ctx.Response().Json(http.StatusForbidden, map[string]string{
 			"error": "Insufficient permissions to manage this role",
+		})
+	}
+
+	// Changing what a role can do is a super-admin action (as in RolesController.UpdatePermissions);
+	// otherwise anyone with roles_update could grant their own role any permission.
+	if currentUser == nil || !currentUser.IsSuperAdminUser() {
+		return ctx.Response().Json(http.StatusForbidden, map[string]string{
+			"error": "Super admin access required to change role permissions",
 		})
 	}
 
@@ -146,10 +154,18 @@ func (c *PermissionsController) Revoke(ctx http.Context) http.Response {
 
 	// Check scoped permissions - user needs permission to update this specific role
 	scopedHelper := auth.GetScopedPermissionHelper()
-	_, err = scopedHelper.RequireScopedPermission(ctx, auth.ServiceRoles, auth.PermissionUpdate, &role)
+	currentUser, err := scopedHelper.RequireScopedPermission(ctx, auth.ServiceRoles, auth.PermissionUpdate, &role)
 	if err != nil {
 		return ctx.Response().Json(http.StatusForbidden, map[string]string{
 			"error": "Insufficient permissions to manage this role",
+		})
+	}
+
+	// Changing what a role can do is a super-admin action (as in RolesController.UpdatePermissions);
+	// otherwise anyone with roles_update could grant their own role any permission.
+	if currentUser == nil || !currentUser.IsSuperAdminUser() {
+		return ctx.Response().Json(http.StatusForbidden, map[string]string{
+			"error": "Super admin access required to change role permissions",
 		})
 	}
 

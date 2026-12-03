@@ -187,8 +187,8 @@ func (c *GenericPageController) renderForbidden(ctx http.Context, err error) htt
 		message = "Access denied: Super admin privileges required"
 	}
 
-	// For Inertia requests, render error page
-	if ctx.Request().Header("X-Inertia") != "" {
+	// For Inertia navigations and browser page loads, render the error page
+	if ctx.Request().Header("X-Inertia") != "" || strings.Contains(ctx.Request().Header("Accept", ""), "text/html") {
 		return inertia.Render(ctx, "Errors/403", map[string]interface{}{
 			"message":  message,
 			"resource": c.resourceType,

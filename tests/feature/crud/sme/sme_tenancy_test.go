@@ -1,0 +1,265 @@
+package sme
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/goravel/framework/facades"
+	"github.com/stretchr/testify/suite"
+
+	"smedi-sme-db/app/models"
+	"smedi-sme-db/tests"
+	"smedi-sme-db/tests/helpers"
+)
+
+// SmeTenancyTestSuite verifies that MSME portal users (sme-user role only) are confined to
+// their own MSME, even though the sme-user role is granted unscoped MSME permissions.
+type SmeTenancyTestSuite struct {
+	suite.Suite
+	tests.TestCase
+
+	server     *httptest.Server
+	client     *http.Client
+	authCookie *http.Cookie
+
+	ownSmeID   uint
+	otherSmeID uint
+}
+
+const (
+	tenancyUserEmail  = "tenancy-owner@example.com"
+	tenancyOtherEmail = "tenancy-victim@example.com"
+)
+
+func TestSmeTenancyTestSuite(t *testing.T) {
+	suite.Run(t, &SmeTenancyTestSuite{})
+}
+
+func (s *SmeTenancyTestSuite) SetupSuite() {
+	s.server = httptest.NewServer(facades.Route())
+	jar, _ := cookiejar.New(nil)
+	s.client = &http.Client{
+		Jar:     jar,
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+func (s *SmeTenancyTestSuite) TearDownSuite() {
+	if s.server != nil {
+		s.server.Close()
+	}
+}
+
+func (s *SmeTenancyTestSuite) cleanup() {
+	q := facades.Orm().Query()
+	q.Exec("DELETE FROM primary_business_owner")
+	q.Exec("DELETE FROM additional_business_members")
+	q.Exec("DELETE FROM business_formalisation")
+	q.Exec("DELETE FROM business_employee_summary")
+	q.Exec("DELETE FROM smes")
+	q.Exec("DELETE FROM user_roles WHERE user_id IN (SELECT id FROM users WHERE email = ?)", tenancyUserEmail)
+	q.Exec("DELETE FROM users WHERE email = ?", tenancyUserEmail)
+	q.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE slug = 'sme-user')")
+	q.Exec("DELETE FROM roles WHERE slug = 'sme-user'")
+	q.Exec("DELETE FROM permissions WHERE slug LIKE 'tenancy_%' OR slug LIKE 'smes_%' OR slug LIKE 'primary_business_owners_%' OR slug LIKE 'additional_business_members_%'")
+}
+
+func (s *SmeTenancyTestSuite) SetupTest() {
+	s.cleanup()
+	s.RefreshDatabase()
+
+	// sme-user role with unscoped (by_all) grants, exactly like the RBAC seeder.
+	role := &models.Role{Name: "MSME User", Slug: "sme-user", Level: 60, IsActive: true}
+	s.Require().Nil(facades.Orm().Query().Create(role))
+	for _, resource := range []string{"smes", "primary_business_owners", "additional_business_members"} {
+		for _, action := range []string{"read", "update", "create", "delete"} {
+			slug := fmt.Sprintf("%s_%s", resource, action)
+			perm := &models.Permission{Name: slug, Slug: slug, Scope: "by_all"}
+			s.Require().Nil(facades.Orm().Query().Create(perm))
+			s.Require().Nil(helpers.AssignPermissionToRole(role, perm, "by_all"))
+		}
+	}
+
+	_, err := helpers.SetupJWTUser(tenancyUserEmail, "password", role)
+	s.Require().Nil(err)
+
+	s.ownSmeID = s.insertSme("Own Business", tenancyUserEmail)
+	s.otherSmeID = s.insertSme("Victim Business", tenancyOtherEmail)
+
+	s.authCookie = s.login(tenancyUserEmail, "password")
+	s.Require().NotNil(s.authCookie)
+}
+
+func (s *SmeTenancyTestSuite) TearDownTest() {
+	s.cleanup()
+}
+
+func (s *SmeTenancyTestSuite) insertSme(name, ownerEmail string) uint {
+	var row struct {
+		ID uint `gorm:"column:id"`
+	}
+	err := facades.Orm().Query().Raw(
+		`INSERT INTO smes (usme_number, name, business_category, sector, contact_phone, contact_email, is_active, created_at, updated_at)
+		 VALUES (?, ?, 'retail', 'commerce', '0991234567', ?, true, NOW(), NOW()) RETURNING id`,
+		"USME-"+name, name, ownerEmail,
+	).Scan(&row)
+	s.Require().Nil(err)
+	s.Require().NotZero(row.ID)
+
+	_, err = facades.Orm().Query().Exec(
+		`INSERT INTO primary_business_owner (first_name, last_name, nationality, national_id_number, date_of_birth, gender,
+		  education_level, malawian_status, phone_number, email, sme_id, created_at, updated_at)
+		 VALUES ('Test', 'Owner', 'Malawian', 'ID123', '1990-01-01', 'MALE', 'tertiary', 'citizen', '0991234567', ?, ?, NOW(), NOW())`,
+		ownerEmail, row.ID,
+	)
+	s.Require().Nil(err)
+	return row.ID
+}
+
+func (s *SmeTenancyTestSuite) login(email, password string) *http.Cookie {
+	body, _ := json.Marshal(map[string]string{"email": email, "password": password})
+	resp, err := s.client.Post(s.server.URL+"/api/auth/login", "application/json", bytes.NewBuffer(body))
+	s.Require().Nil(err)
+	defer resp.Body.Close()
+	for _, c := range resp.Cookies() {
+		if c.Name == "token" {
+			return c
+		}
+	}
+	return nil
+}
+
+func (s *SmeTenancyTestSuite) request(method, path string, body interface{}) (int, map[string]interface{}) {
+	var payload []byte
+	if body != nil {
+		payload, _ = json.Marshal(body)
+	}
+	req, _ := http.NewRequest(method, s.server.URL+path, bytes.NewBuffer(payload))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(s.authCookie)
+	resp, err := s.client.Do(req)
+	s.Require().Nil(err)
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var result map[string]interface{}
+	_ = json.Unmarshal(raw, &result)
+	return resp.StatusCode, result
+}
+
+func (s *SmeTenancyTestSuite) TestCanReadOwnSmeSubResources() {
+	status, _ := s.request("GET", fmt.Sprintf("/api/smes/%d/primary_business_owner", s.ownSmeID), nil)
+	s.Equal(http.StatusOK, status)
+
+	status, _ = s.request("GET", fmt.Sprintf("/api/smes/%d", s.ownSmeID), nil)
+	s.Equal(http.StatusOK, status)
+}
+
+func (s *SmeTenancyTestSuite) TestCannotReadOtherSme() {
+	status, _ := s.request("GET", fmt.Sprintf("/api/smes/%d/primary_business_owner", s.otherSmeID), nil)
+	s.Equal(http.StatusForbidden, status)
+
+	status, _ = s.request("GET", fmt.Sprintf("/api/smes/%d", s.otherSmeID), nil)
+	s.Equal(http.StatusForbidden, status)
+}
+
+func (s *SmeTenancyTestSuite) TestCannotListOrBulkUpdateSmes() {
+	status, _ := s.request("GET", "/api/smes", nil)
+	s.Equal(http.StatusForbidden, status)
+
+	status, _ = s.request("POST", "/api/smes/bulk-deactivate", map[string]interface{}{"ids": []uint{s.otherSmeID}})
+	s.Equal(http.StatusForbidden, status)
+
+	var active bool
+	s.Nil(facades.Orm().Query().Table("smes").Where("id = ?", s.otherSmeID).Pluck("is_active", &active))
+	s.True(active)
+}
+
+func (s *SmeTenancyTestSuite) TestCannotUpdateOtherSme() {
+	status, _ := s.request("PUT", fmt.Sprintf("/api/smes/%d", s.otherSmeID), map[string]interface{}{"name": "Hijacked"})
+	s.Equal(http.StatusForbidden, status)
+
+	var name string
+	s.Nil(facades.Orm().Query().Table("smes").Where("id = ?", s.otherSmeID).Pluck("name", &name))
+	s.Equal("Victim Business", name)
+}
+
+func (s *SmeTenancyTestSuite) memberPayload(smeID uint) map[string]interface{} {
+	return map[string]interface{}{
+		"sme_id":       smeID,
+		"first_name":   "New",
+		"last_name":    "Member",
+		"gender":       "FEMALE",
+		"nationality":  "Malawian",
+		"phone_number": "0991112222",
+		"email":        "new-member@example.com",
+	}
+}
+
+func (s *SmeTenancyTestSuite) TestCanAddMemberToOwnSme() {
+	status, body := s.request("POST", "/api/additional_business_members", s.memberPayload(s.ownSmeID))
+	s.Equal(http.StatusCreated, status, "%v", body)
+}
+
+func (s *SmeTenancyTestSuite) TestCannotAddMemberToOtherSme() {
+	status, _ := s.request("POST", "/api/additional_business_members", s.memberPayload(s.otherSmeID))
+	s.NotEqual(http.StatusCreated, status)
+
+	var count int64
+	count, err := facades.Orm().Query().Table("additional_business_members").Where("sme_id = ?", s.otherSmeID).Count()
+	s.Nil(err)
+	s.Zero(count)
+}
+
+func (s *SmeTenancyTestSuite) TestMySmeOwnerUpdateIgnoresSmeIDAndEmail() {
+	status, _ := s.request("PUT", "/api/my-sme/primary-owner", map[string]interface{}{
+		"sme_id":       s.otherSmeID,
+		"email":        tenancyOtherEmail,
+		"phone_number": "0888000000",
+	})
+	s.Equal(http.StatusOK, status)
+
+	var owner struct {
+		SmeID       uint   `gorm:"column:sme_id"`
+		Email       string `gorm:"column:email"`
+		PhoneNumber string `gorm:"column:phone_number"`
+	}
+	s.Nil(facades.Orm().Query().Raw(
+		"SELECT sme_id, email, phone_number FROM primary_business_owner WHERE email = ? AND sme_id = ?",
+		tenancyUserEmail, s.ownSmeID,
+	).Scan(&owner))
+	s.Equal(s.ownSmeID, owner.SmeID)
+	s.Equal(tenancyUserEmail, owner.Email)
+	s.Equal("0888000000", owner.PhoneNumber)
+}
+
+func (s *SmeTenancyTestSuite) TestMySmeUpdateIgnoresAdminFields() {
+	status, _ := s.request("PUT", "/api/my-sme", map[string]interface{}{
+		"is_active":      false,
+		"classification": "Medium",
+		"usme_number":    "HIJACK",
+		"website":        "https://example.com",
+	})
+	s.Equal(http.StatusOK, status)
+
+	var sme struct {
+		IsActive       bool   `gorm:"column:is_active"`
+		Classification string `gorm:"column:classification"`
+		UsmeNumber     string `gorm:"column:usme_number"`
+	}
+	s.Nil(facades.Orm().Query().Raw(
+		"SELECT is_active, classification, usme_number FROM smes WHERE id = ?", s.ownSmeID,
+	).Scan(&sme))
+	s.True(sme.IsActive)
+	s.NotEqual("Medium", sme.Classification)
+	s.Equal("USME-Own Business", sme.UsmeNumber)
+}

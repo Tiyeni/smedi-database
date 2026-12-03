@@ -30,6 +30,11 @@ func NewSmeController() *SmeController {
 		smeService,
 	).
 		WithAuthChecker(func(ctx http.Context, action string, resource interface{}) error {
+			// MSME portal users may only act on their own MSME.
+			if err := auth.CheckSmeTenancy(ctx, action, resource); err != nil {
+				return err
+			}
+
 			scopedHelper := auth.GetScopedPermissionHelper()
 
 			// Map generic actions to permission actions
@@ -66,6 +71,11 @@ func NewSmeController() *SmeController {
 
 	// Set custom hooks
 	controller.SetBeforeStore(func(ctx http.Context, data map[string]interface{}) error {
+		// MSME portal users cannot create MSMEs
+		if err := auth.RequireNotSmePortalUser(ctx); err != nil {
+			return err
+		}
+
 		// Set created_by from authenticated user
 		var user models.User
 		if err := facades.Auth(ctx).User(&user); err == nil && user.ID > 0 {
@@ -96,6 +106,9 @@ func (c *SmeController) FetchPrimaryBusinessOwner(ctx http.Context) http.Respons
 	if err := c.CheckAuth(ctx, "view", nil); err != nil {
 		return c.ForbiddenResponse(ctx, "Access denied")
 	}
+	if err := auth.RequireSmeAccess(ctx, id); err != nil {
+		return c.ForbiddenResponse(ctx, "Access denied")
+	}
 
 	// Call service layer
 	owner, err := c.smeService.GetPrimaryBusinessOwner(id)
@@ -121,6 +134,9 @@ func (c *SmeController) FetchAdditionalBusinessMembers(ctx http.Context) http.Re
 
 	// Check permissions
 	if err := c.CheckAuth(ctx, "view", nil); err != nil {
+		return c.ForbiddenResponse(ctx, "Access denied")
+	}
+	if err := auth.RequireSmeAccess(ctx, id); err != nil {
 		return c.ForbiddenResponse(ctx, "Access denied")
 	}
 
@@ -150,6 +166,9 @@ func (c *SmeController) FetchBusinessFormalisation(ctx http.Context) http.Respon
 	if err := c.CheckAuth(ctx, "view", nil); err != nil {
 		return c.ForbiddenResponse(ctx, "Access denied")
 	}
+	if err := auth.RequireSmeAccess(ctx, id); err != nil {
+		return c.ForbiddenResponse(ctx, "Access denied")
+	}
 
 	// Call service layer
 	formalisation, err := c.smeService.GetBusinessFormalisation(id)
@@ -175,6 +194,9 @@ func (c *SmeController) FetchBusinessEmployeeSummary(ctx http.Context) http.Resp
 
 	// Check permissions
 	if err := c.CheckAuth(ctx, "view", nil); err != nil {
+		return c.ForbiddenResponse(ctx, "Access denied")
+	}
+	if err := auth.RequireSmeAccess(ctx, id); err != nil {
 		return c.ForbiddenResponse(ctx, "Access denied")
 	}
 
@@ -396,9 +418,16 @@ func (c *SmeController) UpdateMySme(ctx http.Context) http.Response {
 	}
 
 	// Parse request body
-	var updateData map[string]interface{}
-	if err := ctx.Request().Bind(&updateData); err != nil {
+	var rawData map[string]interface{}
+	if err := ctx.Request().Bind(&rawData); err != nil {
 		return c.BadRequestResponse(ctx, "Invalid request body", nil)
+	}
+
+	// Only self-service fields may be changed; everything else (name, usme_number,
+	// classification, is_active, audit fields, ...) is admin-controlled.
+	updateData := pickFields(rawData, mySmeEditableFields)
+	if len(updateData) == 0 {
+		return c.BadRequestResponse(ctx, "No editable fields provided", nil)
 	}
 
 	// Update the SME
@@ -453,9 +482,16 @@ func (c *SmeController) UpdateMySmeOwner(ctx http.Context) http.Response {
 	}
 
 	// Parse request body
-	var updateData map[string]interface{}
-	if err := ctx.Request().Bind(&updateData); err != nil {
+	var rawData map[string]interface{}
+	if err := ctx.Request().Bind(&rawData); err != nil {
 		return c.BadRequestResponse(ctx, "Invalid request body", nil)
+	}
+
+	// Only self-service fields may be changed. In particular sme_id and email must never be
+	// writable here: changing them re-links the caller to a different MSME.
+	updateData := pickFields(rawData, mySmeOwnerEditableFields)
+	if len(updateData) == 0 {
+		return c.BadRequestResponse(ctx, "No editable fields provided", nil)
 	}
 
 	// Update the primary owner using the service
@@ -465,4 +501,34 @@ func (c *SmeController) UpdateMySmeOwner(ctx http.Context) http.Response {
 	}
 
 	return c.SuccessResponse(ctx, updatedOwner, "Primary owner updated successfully")
+}
+
+// mySmeEditableFields are the MSME fields an MSME portal user may change via PUT /api/my-sme.
+var mySmeEditableFields = []string{
+	"sector",
+	"sub_sector",
+	"contact_phone",
+	"website",
+	"district",
+	"physical_address",
+	"business_description",
+}
+
+// mySmeOwnerEditableFields are the owner fields an MSME portal user may change via
+// PUT /api/my-sme/primary-owner.
+var mySmeOwnerEditableFields = []string{
+	"date_of_birth",
+	"gender",
+	"phone_number",
+}
+
+// pickFields returns a copy of data containing only the allowed keys.
+func pickFields(data map[string]interface{}, allowed []string) map[string]interface{} {
+	result := make(map[string]interface{}, len(allowed))
+	for _, key := range allowed {
+		if value, ok := data[key]; ok {
+			result[key] = value
+		}
+	}
+	return result
 }

@@ -349,9 +349,9 @@ func (s *UserCRUDTestSuite) TestCreateUser_ReproduceUIValidationError_Debug() {
 	// Exact data from the UI error report with unique email
 	testEmail := uniqueEmail("debug")
 	userData := map[string]interface{}{
-		"name":           "Test User",  // 9 characters - should pass max:255
-		"email":          testEmail,    // unique email
-		"password":       "12345678",   // 8 characters - should pass min:8
+		"name":           "Test User", // 9 characters - should pass max:255
+		"email":          testEmail,   // unique email
+		"password":       "12345678",  // 8 characters - should pass min:8
 		"is_active":      true,
 		"is_super_admin": false,
 		"role_id":        float64(s.testRole.ID),
@@ -403,4 +403,62 @@ func (s *UserCRUDTestSuite) TestCreateUser_ReproduceUIValidationError_Debug() {
 
 		s.T().Log("User created successfully - no validation bug detected")
 	}
+}
+
+// A failed save must not leave its role_id behind for the next save. Previously role_id was
+// passed between before/after hooks through a variable shared by all requests: if the database
+// write failed after the before-hook ran, the next unrelated update received the role.
+func (s *UserCRUDTestSuite) TestFailedSave_DoesNotLeakRoleToNextUpdate() {
+	privileged := &models.Role{Name: "Privileged", Slug: "privileged-" + fmt.Sprint(time.Now().UnixNano()), IsActive: true, Level: 100}
+	s.Require().NoError(facades.Orm().Query().Create(privileged))
+
+	create := func(prefix string) uint {
+		result, err := s.userService.Create(map[string]interface{}{
+			"name":     prefix,
+			"email":    uniqueEmail(prefix),
+			"password": "12345678",
+		})
+		s.Require().NoError(err)
+		return result.(*models.User).ID
+	}
+	target := create("target")
+	bystander := create("bystander")
+
+	// Fails in the database write, after role_id has been read.
+	_, err := s.userService.Update(target, map[string]interface{}{
+		"role_id":             float64(privileged.ID),
+		"column_that_is_gone": "x",
+	})
+	s.Require().Error(err)
+
+	// An unrelated edit of another user.
+	_, err = s.userService.Update(bystander, map[string]interface{}{"name": "Bystander Renamed"})
+	s.Require().NoError(err)
+
+	count, err := facades.Orm().Query().Table("user_roles").
+		Where("user_id = ? AND role_id = ?", bystander, privileged.ID).Count()
+	s.Require().NoError(err)
+	s.Zero(count, "bystander must not receive the role from the failed save")
+}
+
+func (s *UserCRUDTestSuite) TestCreateAndUpdate_AssignRole() {
+	other := &models.Role{Name: "Other", Slug: "other-" + fmt.Sprint(time.Now().UnixNano()), IsActive: true}
+	s.Require().NoError(facades.Orm().Query().Create(other))
+
+	result, err := s.userService.Create(map[string]interface{}{
+		"name":     "Role User",
+		"email":    uniqueEmail("roleuser"),
+		"password": "12345678",
+		"role_id":  float64(s.testRole.ID),
+	})
+	s.Require().NoError(err)
+	user := result.(*models.User)
+	s.Require().Len(user.Roles, 1)
+	s.Equal(s.testRole.ID, user.Roles[0].ID)
+
+	result, err = s.userService.Update(user.ID, map[string]interface{}{"role_id": float64(other.ID)})
+	s.Require().NoError(err)
+	updated := result.(*models.User)
+	s.Require().Len(updated.Roles, 1)
+	s.Equal(other.ID, updated.Roles[0].ID)
 }

@@ -20,9 +20,6 @@ func NewUserService() *UserService {
 	// Create service instance first
 	userService := &UserService{}
 
-	// Temporary storage for role assignments between hooks
-	var pendingRoleID *uint
-
 	// Build the service with all required configurations
 	service := contracts.NewServiceBuilder[models.User]("users", "id").
 		WithSearchFields("name", "email").                                                  // REQUIRED
@@ -55,41 +52,6 @@ func NewUserService() *UserService {
 				data["is_active"] = true
 			}
 
-			// Extract and store role_id
-			if rid, exists := data["role_id"]; exists && rid != nil {
-				switch v := rid.(type) {
-				case float64:
-					roleID := uint(v)
-					pendingRoleID = &roleID
-				case int:
-					roleID := uint(v)
-					pendingRoleID = &roleID
-				case uint:
-					pendingRoleID = &v
-				}
-				delete(data, "role_id") // Remove as it's not a user field
-			}
-
-			return nil
-		}).
-		WithAfterCreate(func(model *models.User) error {
-			// Assign role if one was provided
-			if pendingRoleID != nil {
-				facades.Log().Info("Assigning role to new user", map[string]interface{}{
-					"user_id": model.ID,
-					"role_id": *pendingRoleID,
-				})
-
-				if err := userService.AssignRole(model.ID, *pendingRoleID); err != nil {
-					facades.Log().Error("Failed to assign role to new user", map[string]interface{}{
-						"user_id": model.ID,
-						"role_id": *pendingRoleID,
-						"error":   err.Error(),
-					})
-				}
-				pendingRoleID = nil // Clear after use
-			}
-
 			return nil
 		}).
 		WithBeforeUpdate(func(id uint, data map[string]interface{}) error {
@@ -105,50 +67,6 @@ func NewUserService() *UserService {
 			} else {
 				// Remove password field if empty to avoid updating it
 				delete(data, "password")
-			}
-
-			// Extract and store role_id
-			if rid, exists := data["role_id"]; exists && rid != nil {
-				switch v := rid.(type) {
-				case float64:
-					roleID := uint(v)
-					pendingRoleID = &roleID
-				case int:
-					roleID := uint(v)
-					pendingRoleID = &roleID
-				case uint:
-					pendingRoleID = &v
-				}
-				delete(data, "role_id") // Remove as it's not a user field
-			}
-
-			return nil
-		}).
-		WithAfterUpdate(func(model *models.User) error {
-			// Update role if one was provided
-			if pendingRoleID != nil {
-				facades.Log().Info("Updating user role", map[string]interface{}{
-					"user_id": model.ID,
-					"role_id": *pendingRoleID,
-				})
-
-				// Clear existing roles
-				if err := facades.Orm().Query().Model(model).Association("Roles").Clear(); err != nil {
-					facades.Log().Error("Failed to clear existing roles", map[string]interface{}{
-						"user_id": model.ID,
-						"error":   err.Error(),
-					})
-				}
-
-				// Assign new role
-				if err := userService.AssignRole(model.ID, *pendingRoleID); err != nil {
-					facades.Log().Error("Failed to update user role", map[string]interface{}{
-						"user_id": model.ID,
-						"role_id": *pendingRoleID,
-						"error":   err.Error(),
-					})
-				}
-				pendingRoleID = nil // Clear after use
 			}
 
 			return nil
@@ -366,8 +284,34 @@ func (s *UserService) Create(data map[string]interface{}) (interface{}, error) {
 		return nil, err
 	}
 
+	// role_id is not a user column; it is handled here, per call. (It used to be passed
+	// between before/after hooks through a variable shared by every request, so a failed
+	// create could leave a role behind that was then applied to the next user saved.)
+	roleID := takeRoleID(data)
+
 	// Call the embedded service's Create method
-	return s.CrudServiceContract.Create(data)
+	result, err := s.CrudServiceContract.Create(data)
+	if err != nil || roleID == nil {
+		return result, err
+	}
+
+	user := asUser(result)
+	if user == nil {
+		return result, nil
+	}
+	if err := s.AssignRole(user.ID, *roleID); err != nil {
+		facades.Log().Error("Failed to assign role to new user", map[string]interface{}{
+			"user_id": user.ID,
+			"role_id": *roleID,
+			"error":   err.Error(),
+		})
+	}
+
+	// Reload so the response includes the assigned role
+	if refreshed, getErr := s.CrudServiceContract.GetByID(user.ID); getErr == nil {
+		return refreshed, nil
+	}
+	return result, nil
 }
 
 // Update updates a user with manual validation to work around Goravel's max/min bug
@@ -377,8 +321,75 @@ func (s *UserService) Update(id uint, data map[string]interface{}) (interface{},
 		return nil, err
 	}
 
+	// role_id is handled per call (see Create).
+	roleID := takeRoleID(data)
+
 	// Call the embedded service's Update method
-	return s.CrudServiceContract.Update(id, data)
+	result, err := s.CrudServiceContract.Update(id, data)
+	if err != nil || roleID == nil {
+		return result, err
+	}
+
+	// Replace the user's roles with the requested one
+	user := &models.User{}
+	user.ID = id
+	if err := facades.Orm().Query().Model(user).Association("Roles").Clear(); err != nil {
+		facades.Log().Error("Failed to clear existing roles", map[string]interface{}{
+			"user_id": id,
+			"error":   err.Error(),
+		})
+	}
+	if err := s.AssignRole(id, *roleID); err != nil {
+		facades.Log().Error("Failed to update user role", map[string]interface{}{
+			"user_id": id,
+			"role_id": *roleID,
+			"error":   err.Error(),
+		})
+	}
+
+	// Reload so the response reflects the new role
+	if refreshed, getErr := s.CrudServiceContract.GetByID(id); getErr == nil {
+		return refreshed, nil
+	}
+	return result, nil
+}
+
+// takeRoleID removes role_id from data and returns it, if present and numeric.
+func takeRoleID(data map[string]interface{}) *uint {
+	raw, exists := data["role_id"]
+	if !exists {
+		return nil
+	}
+	delete(data, "role_id")
+	var roleID uint
+	switch v := raw.(type) {
+	case float64:
+		if v <= 0 {
+			return nil
+		}
+		roleID = uint(v)
+	case int:
+		if v <= 0 {
+			return nil
+		}
+		roleID = uint(v)
+	case uint:
+		roleID = v
+	default:
+		return nil
+	}
+	return &roleID
+}
+
+// asUser extracts the user from a CRUD service result.
+func asUser(result interface{}) *models.User {
+	switch u := result.(type) {
+	case *models.User:
+		return u
+	case models.User:
+		return &u
+	}
+	return nil
 }
 
 // GetFilterDefinitions returns filter definitions for the users resource

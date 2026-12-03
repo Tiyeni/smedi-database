@@ -354,14 +354,14 @@ func Api(router route.Router) {
 
 	// SME Portal Event Routes (for SME users to attend/unattend events)
 	portalEventsController := portal.NewPortalEventsController()
-	router.Middleware(jwtAuth).Prefix("portal/events").Group(func(portalEventRouter route.Router) {
+	router.Middleware(jwtAuth, require2FA).Prefix("portal/events").Group(func(portalEventRouter route.Router) {
 		portalEventRouter.Post("/{id}/attend", portalEventsController.Attend)
 		portalEventRouter.Delete("/{id}/attend", portalEventsController.Unattend)
 	})
 
 	// SME Portal Opportunities Routes (for SME users to show/withdraw interest)
 	opportunitiesController := opportunities.NewOpportunitiesPageController()
-	router.Middleware(jwtAuth).Prefix("portal/opportunities").Group(func(opportunitiesRouter route.Router) {
+	router.Middleware(jwtAuth, require2FA).Prefix("portal/opportunities").Group(func(opportunitiesRouter route.Router) {
 		opportunitiesRouter.Post("/{id}/interest", opportunitiesController.ShowInterest)
 		opportunitiesRouter.Delete("/{id}/interest", opportunitiesController.WithdrawInterest)
 	})

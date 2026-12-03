@@ -429,3 +429,97 @@ func (s *SmeTenancyTestSuite) TestRoleManagerCannotGrantPermissions() {
 	s.Nil(err)
 	s.Equal(int64(1), count, "only the original roles_update grant")
 }
+
+func (s *SmeTenancyTestSuite) insertNotice(published bool, minScore int, openOffsetDays, closeOffsetDays int) uint {
+	var row struct {
+		ID uint `gorm:"column:id"`
+	}
+	err := facades.Orm().Query().Raw(
+		`INSERT INTO procurement_notices (procured_by, procurement_type, market_approach, invitation, ref_no,
+		  open_date, close_date, partners, qualifying_districts, is_published, organization, classification,
+		  interested_smes, details, application_details, minimum_qualifying_score, created_at, updated_at)
+		 VALUES ('Gov', 'Goods', 'National', 'open', 'REF-1', CURRENT_DATE + ?::int, CURRENT_DATE + ?::int,
+		  '[]', '[]', ?, 'Ministry', '[]', '[]', 'details', 'apply', ?, NOW(), NOW()) RETURNING id`,
+		openOffsetDays, closeOffsetDays, published, minScore,
+	).Scan(&row)
+	s.Require().Nil(err)
+	return row.ID
+}
+
+func (s *SmeTenancyTestSuite) interestedSmes(id uint) []string {
+	var row struct {
+		Raw string `gorm:"column:interested_smes"`
+	}
+	s.Require().Nil(facades.Orm().Query().Raw("SELECT interested_smes::text AS interested_smes FROM procurement_notices WHERE id = ?", id).Scan(&row))
+	var values []string
+	s.Require().Nil(json.Unmarshal([]byte(row.Raw), &values))
+	return values
+}
+
+func (s *SmeTenancyTestSuite) TestShowAndWithdrawInterest() {
+	defer facades.Orm().Query().Exec("DELETE FROM procurement_notices")
+	id := s.insertNotice(true, 0, -1, 5)
+	path := fmt.Sprintf("/api/portal/opportunities/%d/interest", id)
+
+	status, body := s.request("POST", path, nil)
+	s.Require().Equal(http.StatusOK, status, "%v", body)
+	s.Equal(float64(1), body["interested_count"])
+
+	// Idempotent
+	status, body = s.request("POST", path, nil)
+	s.Equal(http.StatusOK, status)
+	s.Equal(float64(1), body["interested_count"])
+	s.Equal([]string{"USME-Own Business"}, s.interestedSmes(id))
+
+	status, body = s.request("DELETE", path, nil)
+	s.Equal(http.StatusOK, status, "%v", body)
+	s.Equal(float64(0), body["interested_count"])
+	s.Empty(s.interestedSmes(id))
+}
+
+func (s *SmeTenancyTestSuite) TestShowInterestRequiresEligibility() {
+	defer facades.Orm().Query().Exec("DELETE FROM procurement_notices")
+	cases := map[string]uint{
+		"unpublished":    s.insertNotice(false, 0, -1, 5),
+		"score too low":  s.insertNotice(true, 50, -1, 5),
+		"already closed": s.insertNotice(true, 0, -10, -1),
+		"not yet opened": s.insertNotice(true, 0, 2, 5),
+	}
+	for name, id := range cases {
+		status, _ := s.request("POST", fmt.Sprintf("/api/portal/opportunities/%d/interest", id), nil)
+		s.Equal(http.StatusForbidden, status, name)
+		s.Empty(s.interestedSmes(id), name)
+	}
+}
+
+func (s *SmeTenancyTestSuite) TestAttendAndUnattendEvent() {
+	defer facades.Orm().Query().Exec("DELETE FROM events")
+	var row struct {
+		ID uint `gorm:"column:id"`
+	}
+	s.Require().Nil(facades.Orm().Query().Raw(
+		`INSERT INTO events (title, description, date, venue, partners, district, attending_smes, created_at, updated_at)
+		 VALUES ('Expo', 'desc', CURRENT_DATE + 3, 'Hall', '[]', 'Blantyre', '[]', NOW(), NOW()) RETURNING id`,
+	).Scan(&row))
+	path := fmt.Sprintf("/api/portal/events/%d/attend", row.ID)
+
+	attending := func() []uint {
+		var r struct {
+			Raw string `gorm:"column:attending_smes"`
+		}
+		s.Require().Nil(facades.Orm().Query().Raw("SELECT attending_smes::text AS attending_smes FROM events WHERE id = ?", row.ID).Scan(&r))
+		var ids []uint
+		s.Require().Nil(json.Unmarshal([]byte(r.Raw), &ids))
+		return ids
+	}
+
+	status, body := s.request("POST", path, nil)
+	s.Require().Equal(http.StatusOK, status, "%v", body)
+	status, _ = s.request("POST", path, nil)
+	s.Equal(http.StatusOK, status)
+	s.Equal([]uint{s.ownSmeID}, attending())
+
+	status, body = s.request("DELETE", path, nil)
+	s.Equal(http.StatusOK, status, "%v", body)
+	s.Empty(attending())
+}

@@ -3,7 +3,8 @@ package services
 import (
 	"encoding/json"
 	"fmt"
-	"math/rand"
+	"crypto/rand"
+	"math/big"
 	"smedi-sme-db/app/auth"
 	"smedi-sme-db/app/contracts"
 	"smedi-sme-db/app/models"
@@ -325,7 +326,6 @@ func (s *ApplicationService) approveSignupApplication(applicationID uint, smeID 
 		"user_id":        user.ID,
 		"email":          user.Email,
 		"application_id": applicationID,
-		"password":       randomPassword,
 	})
 
 	// Check if PrimaryBusinessOwner already exists for this SME
@@ -620,12 +620,17 @@ func strPtr(s string) *string {
 
 // Helper functions
 
-// generateRandomPassword generates a random password of the specified length
+// generateRandomPassword generates a cryptographically random password of the specified length
 func generateRandomPassword(length int) string {
 	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*"
 	password := make([]byte, length)
+	max := big.NewInt(int64(len(charset)))
 	for i := range password {
-		password[i] = charset[rand.Intn(len(charset))]
+		n, err := rand.Int(rand.Reader, max)
+		if err != nil {
+			panic("crypto/rand unavailable: " + err.Error())
+		}
+		password[i] = charset[n.Int64()]
 	}
 	return string(password)
 }

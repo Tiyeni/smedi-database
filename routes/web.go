@@ -119,37 +119,40 @@ func Web() {
 			})
 		})
 
-		// Admin Dashboard - requires auth only
-		router.Get("/dashboard", dashboardController.Show)
+		// Staff pages: built from every MSME's data, so MSME portal users are redirected to /portal
+		router.Middleware(middleware.StaffOnly()).Group(func(router route.Router) {
+			// Admin Dashboard - requires auth only
+			router.Get("/dashboard", dashboardController.Show)
 
-		// Books management page
-		router.Get("/admin/books", booksPageController.Index)
+			// Books management page
+			router.Get("/admin/books", booksPageController.Index)
 
-		// SMEs management page
-		router.Get("/admin/smes", smesPageController.Index)
+			// SMEs management page
+			router.Get("/admin/smes", smesPageController.Index)
 
-		// BDSPs management page
-		router.Get("/admin/bdsps", bdspsPageController.Index)
+			// BDSPs management page
+			router.Get("/admin/bdsps", bdspsPageController.Index)
 
-		// Event management page
-		router.Get("/admin/events", eventsPageController.Index)
+			// Event management page
+			router.Get("/admin/events", eventsPageController.Index)
 
-		// Procurement Notice management page
-		router.Get("/admin/procurement-notices", procurementnoticesPageController.Index)
+			// Procurement Notice management page
+			router.Get("/admin/procurement-notices", procurementnoticesPageController.Index)
 
-		// Applications management page
-		router.Get("/admin/applications", applicationsPageController.Index)
+			// Applications management page
+			router.Get("/admin/applications", applicationsPageController.Index)
 
-		// Configurations management page
-		router.Get("/admin/configs", configsPageController.Index)
+			// Configurations management page
+			router.Get("/admin/configs", configsPageController.Index)
 
-		// Permissions/Role management pages
-		router.Get("/admin/permissions", permissionsPageController.Index)
+			// Permissions/Role management pages
+			router.Get("/admin/permissions", permissionsPageController.Index)
 
-		router.Get("/admin/roles/:id/permissions", permissionsPageController.RolePermissions)
+			router.Get("/admin/roles/:id/permissions", permissionsPageController.RolePermissions)
 
-		// User management pages (super admin only)
-		router.Get("/admin/users", userPageController.Index)
+			// User management pages (super admin only)
+			router.Get("/admin/users", userPageController.Index)
+		})
 
 		router.Get("/portal", membersPageController.Index)
 

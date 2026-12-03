@@ -348,3 +348,25 @@ func (s *SmeTenancyTestSuite) TestQueryStringTokenIsRejected() {
 	resp.Body.Close()
 	s.Equal(http.StatusOK, resp.StatusCode)
 }
+
+func (s *SmeTenancyTestSuite) TestStaffPagesRedirectPortalUsers() {
+	for _, path := range []string{"/admin/smes", "/admin/applications", "/dashboard"} {
+		req, _ := http.NewRequest("GET", s.server.URL+path, nil)
+		req.AddCookie(s.authCookie)
+		resp, err := s.client.Do(req)
+		s.Require().Nil(err)
+		resp.Body.Close()
+		s.Equal(http.StatusFound, resp.StatusCode, path)
+		s.Equal("/portal", resp.Header.Get("Location"), path)
+	}
+
+	// Inertia navigations get a 409 + X-Inertia-Location instead of a plain redirect.
+	req, _ := http.NewRequest("GET", s.server.URL+"/admin/smes", nil)
+	req.Header.Set("X-Inertia", "true")
+	req.AddCookie(s.authCookie)
+	resp, err := s.client.Do(req)
+	s.Require().Nil(err)
+	resp.Body.Close()
+	s.Equal(http.StatusConflict, resp.StatusCode)
+	s.Equal("/portal", resp.Header.Get("X-Inertia-Location"))
+}

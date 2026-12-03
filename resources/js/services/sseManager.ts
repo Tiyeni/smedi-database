@@ -15,75 +15,40 @@ class SSEManager {
   private reconnectDelay = 1000;
   private handlers: Map<string, Set<SSEEventHandler>> = new Map();
   private isConnecting = false;
-  private authToken: string | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     // Listen for auth changes
     if (typeof window !== 'undefined') {
       window.addEventListener('auth:login' as any, this.handleAuthChange.bind(this) as EventListener);
       window.addEventListener('auth:logout' as any, this.disconnect.bind(this) as EventListener);
-      
-      // Auto-connect if we have a token
-      this.authToken = this.getAuthToken();
-      if (this.authToken) {
-        this.connect();
-      }
+      // Connections are opened by the authenticated layouts' providers (MessageContext,
+      // NotificationContext). Auth travels in the HttpOnly "token" cookie, never in JS.
     }
   }
 
-  private getAuthToken(): string | null {
-    // Try to get token from cookies
-    const cookies = document.cookie.split(';');
-    for (const cookie of cookies) {
-      const [name, value] = cookie.trim().split('=');
-      // Try sse_token first (non-HttpOnly, specifically for SSE)
-      if (name === 'sse_token' && value) {
-        console.log('SSE: Found sse_token cookie');
-        return decodeURIComponent(value);
-      }
-    }
-
-    // Try localStorage as fallback
-    const localToken = localStorage.getItem('jwt_token') || localStorage.getItem('token');
-    if (localToken) {
-      console.log('SSE: Found token in localStorage');
-      return localToken;
-    }
-
-    console.warn('SSE: No auth token found in cookies or localStorage');
-    return null;
-  }
-
-  private handleAuthChange(event: CustomEvent) {
-    this.authToken = event.detail?.token || this.getAuthToken();
-    if (this.authToken) {
-      this.connect();
-    }
+  private handleAuthChange() {
+    this.connect();
   }
 
   connect() {
-    if (this.isConnecting || this.eventSource?.readyState === EventSource.OPEN) {
+    // Already open, or the browser is reconnecting this EventSource on its own: opening a
+    // second one would deliver every event twice.
+    if (this.isConnecting || (this.eventSource && this.eventSource.readyState !== EventSource.CLOSED)) {
       return;
     }
-
-    // Re-fetch token in case it was set after initial load
-    this.authToken = this.getAuthToken();
-
-    if (!this.authToken) {
-      console.warn('SSE: No auth token available, will retry on next page load');
-      return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
+    // Drop any closed instance before creating a new one.
+    this.eventSource?.close();
 
     this.isConnecting = true;
-    console.log('SSE: Attempting to connect...');
 
     try {
-      // Create SSE connection with auth token as query parameter
-      const url = new URL('/api/sse/stream', window.location.origin);
-      url.searchParams.append('token', this.authToken);
-
-      console.log('SSE: Connecting to', url.toString().replace(this.authToken, '[REDACTED]'));
-      this.eventSource = new EventSource(url.toString(), { withCredentials: true });
+      // Same-origin EventSource sends the HttpOnly auth cookie; no token in the URL.
+      this.eventSource = new EventSource('/api/sse/stream', { withCredentials: true });
 
       this.eventSource.onopen = () => {
         console.log('SSE: Connected');
@@ -217,12 +182,17 @@ class SSEManager {
 
     console.log(`SSE: Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})`);
     
-    setTimeout(() => {
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
       this.connect();
     }, delay);
   }
 
   disconnect() {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.eventSource) {
       this.eventSource.close();
       this.eventSource = null;

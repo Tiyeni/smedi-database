@@ -307,3 +307,44 @@ func (s *SmeTenancyTestSuite) TestDirectoryShowsContactsToQualifiedViewers() {
 		s.NotEmpty(item.(map[string]interface{})["contact_email"])
 	}
 }
+
+func (s *SmeTenancyTestSuite) TestLoginDoesNotExposeTokenToJavaScript() {
+	body, _ := json.Marshal(map[string]string{"email": tenancyUserEmail, "password": "password"})
+	resp, err := s.client.Post(s.server.URL+"/api/auth/login", "application/json", bytes.NewBuffer(body))
+	s.Require().Nil(err)
+	defer resp.Body.Close()
+
+	var tokenCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		s.NotEqual("sse_token", c.Name, "JWT must not be set in a JS-readable cookie")
+		if c.Name == "token" {
+			tokenCookie = c
+		}
+	}
+	s.Require().NotNil(tokenCookie)
+	s.True(tokenCookie.HttpOnly)
+	s.Equal(http.SameSiteLaxMode, tokenCookie.SameSite)
+}
+
+func (s *SmeTenancyTestSuite) TestQueryStringTokenIsRejected() {
+	// Fresh client with no cookie jar, so only the query string could authenticate.
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	// Auth failures redirect to /una rather than returning 401.
+	resp, err := client.Get(s.server.URL + "/api/auth/me?token=" + s.authCookie.Value)
+	s.Require().Nil(err)
+	resp.Body.Close()
+	s.Equal(http.StatusFound, resp.StatusCode)
+
+	req, _ := http.NewRequest("GET", s.server.URL+"/api/auth/me", nil)
+	req.AddCookie(s.authCookie)
+	resp, err = client.Do(req)
+	s.Require().Nil(err)
+	resp.Body.Close()
+	s.Equal(http.StatusOK, resp.StatusCode)
+}

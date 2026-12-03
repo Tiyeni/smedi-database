@@ -272,16 +272,10 @@ func (r *AuthController) completeLoginJSON(ctx http.Context, user *models.User) 
 		Expires:  expiry,
 		Path:     "/",
 		HttpOnly: true,
+		SameSite: "lax",
+		Secure:   isSecureRequest(ctx),
 	})
 
-	// Set a non-HttpOnly cookie for SSE connections (JavaScript needs to read this)
-	ctx.Response().Cookie(http.Cookie{
-		Name:     "sse_token",
-		Value:    token,
-		Expires:  expiry,
-		Path:     "/",
-		HttpOnly: false,
-	})
 
 	// Update last login timestamp
 	now := time.Now()
@@ -340,16 +334,10 @@ func (r *AuthController) completeLogin(ctx http.Context, user *models.User) http
 		Expires:  expiry,
 		Path:     "/",
 		HttpOnly: true,
+		SameSite: "lax",
+		Secure:   isSecureRequest(ctx),
 	})
 
-	// Set a non-HttpOnly cookie for SSE connections (JavaScript needs to read this)
-	ctx.Response().Cookie(http.Cookie{
-		Name:     "sse_token",
-		Value:    token,
-		Expires:  expiry,
-		Path:     "/",
-		HttpOnly: false,
-	})
 
 	// Update last login timestamp
 	now := time.Now()
@@ -466,16 +454,10 @@ func (r *AuthController) Verify2FA(ctx http.Context) http.Response {
 		Expires:  expiry,
 		Path:     "/",
 		HttpOnly: true,
+		SameSite: "lax",
+		Secure:   isSecureRequest(ctx),
 	})
 
-	// Set a non-HttpOnly cookie for SSE connections
-	ctx.Response().Cookie(http.Cookie{
-		Name:     "sse_token",
-		Value:    token,
-		Expires:  expiry,
-		Path:     "/",
-		HttpOnly: false,
-	})
 
 	// Update last login timestamp
 	now := time.Now()
@@ -540,6 +522,8 @@ func (r *AuthController) Logout(ctx http.Context) http.Response {
 		Expires:  time.Now().Add(-time.Hour),
 		Path:     "/",
 		HttpOnly: true,
+		SameSite: "lax",
+		Secure:   isSecureRequest(ctx),
 	})
 	ctx.Response().Cookie(http.Cookie{
 		Name:     "sse_token",

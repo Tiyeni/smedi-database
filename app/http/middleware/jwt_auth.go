@@ -31,13 +31,9 @@ func JwtAuth() contractshttp.Middleware {
 			}
 		}
 
-		// If token not found in cookie, try query parameter (for SSE connections)
-		if tokenString == "" {
-			queryToken := ctx.Request().Query("token", "")
-			if queryToken != "" {
-				tokenString = queryToken
-			}
-		}
+		// Tokens are deliberately NOT accepted from the query string: URLs end up in access
+		// logs, browser history and Referer headers. EventSource (SSE) sends the HttpOnly
+		// "token" cookie automatically for same-origin requests.
 
 		handleAuthFailure := func(logMessage string) {
 			// Log the failure reason if needed, perhaps using facades.Log() once configured

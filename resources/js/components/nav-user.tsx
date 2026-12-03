@@ -107,7 +107,7 @@ export function NavUser({
                         </DropdownMenuGroup>
                         <DropdownMenuSeparator/>
                         <DropdownMenuItem asChild>
-                            <Link href="/logout" method="post" className="flex items-center w-full">
+                            <Link href="/logout" method="post" className="flex items-center w-full" onClick={() => window.dispatchEvent(new CustomEvent('auth:logout'))}>
                                 <LogOutIcon className="mr-2 h-4 w-4"/>
                                 <span>Log out</span>
                             </Link>

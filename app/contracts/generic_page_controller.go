@@ -34,7 +34,8 @@ type GenericPageController struct {
 	// Mandatory filter provider - returns filters that are always applied to queries
 	mandatoryFilterProvider func(ctx http.Context) map[string]interface{}
 
-	// Current request context for statistics
+	// Request context for statistics. Only set on the per-request copy made by forRequest;
+	// never on the shared controller.
 	currentContext http.Context
 }
 
@@ -69,8 +70,9 @@ func NewGenericPageController(config GenericPageConfig) *GenericPageController {
 
 // Index provides a complete implementation of the page index method
 func (c *GenericPageController) Index(ctx http.Context) http.Response {
-	// Store context for use in statistics
-	c.currentContext = ctx
+	// Work on a per-request copy so the request context used by the statistics helpers is never
+	// shared between concurrent requests (the controller itself is a long-lived singleton).
+	c = c.forRequest(ctx)
 
 	// 1. Permission/Access Check
 	if err := c.performPermissionCheck(ctx); err != nil {
@@ -266,6 +268,13 @@ func (c *GenericPageController) SetMandatoryFilterProvider(provider func(ctx htt
 // SetAuthHelper sets the auth helper for the controller
 func (c *GenericPageController) SetAuthHelper(authHelper AuthHelper) {
 	c.authHelper = authHelper
+}
+
+// forRequest returns a shallow copy of the controller bound to the given request context.
+func (c *GenericPageController) forRequest(ctx http.Context) *GenericPageController {
+	scoped := *c
+	scoped.currentContext = ctx
+	return &scoped
 }
 
 // Statistics Helper Methods

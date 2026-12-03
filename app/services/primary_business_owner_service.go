@@ -11,7 +11,6 @@ import (
 type PrimaryBusinessOwnerService struct {
 	contracts.CrudServiceContract // Embedded interface - automatically exposes all CRUD methods!
 	// Store sme_id for use in after delete hook
-	pendingDeleteSmeID int
 }
 
 // NewPrimaryBusinessOwnerService creates a new PrimaryBusinessOwner service using the builder pattern
@@ -83,33 +82,6 @@ func NewPrimaryBusinessOwnerService() *PrimaryBusinessOwnerService {
 			}
 			return nil
 		}).
-		WithBeforeDelete(func(id uint) error {
-			// Fetch the primary business owner to get the sme_id before deletion
-			var owner models.PrimaryBusinessOwner
-			err := facades.Orm().Query().Where("id = ?", id).First(&owner)
-			if err == nil && owner.SmeID > 0 {
-				primaryBusinessOwnerServiceInstance.pendingDeleteSmeID = owner.SmeID
-			}
-			return nil
-		}).
-		WithAfterDelete(func(id uint) error {
-			// Recalculate formalisation score and classification after deleting a primary business owner
-			if primaryBusinessOwnerServiceInstance.pendingDeleteSmeID > 0 {
-				smeService := NewSmeService()
-				smeID := uint(primaryBusinessOwnerServiceInstance.pendingDeleteSmeID)
-				_, err := smeService.CalculateFormalisationScore(smeID)
-				if err != nil {
-					facades.Log().Warningf("Failed to recalculate formalisation score after primary owner delete: %v", err)
-				}
-				// Recalculate classification (primary owner counts as employee)
-				_, err = smeService.CalculateClassification(smeID)
-				if err != nil {
-					facades.Log().Warningf("Failed to recalculate classification after primary owner delete: %v", err)
-				}
-				primaryBusinessOwnerServiceInstance.pendingDeleteSmeID = 0 // Reset after use
-			}
-			return nil
-		}).
 		Build()
 
 	primaryBusinessOwnerServiceInstance.CrudServiceContract = service
@@ -149,4 +121,31 @@ func (s *PrimaryBusinessOwnerService) GetColumnMapping() map[string]string {
 	mapping["ipAddress"] = "ip_address"
 	mapping["userAgent"] = "user_agent"
 	return mapping
+}
+
+// Delete removes a primary business owner and recalculates the MSME's formalisation score and
+// classification. The MSME is looked up per call (it used to be stored on the shared service
+// between before/after hooks, so concurrent deletes could rescore the wrong MSME).
+func (s *PrimaryBusinessOwnerService) Delete(id uint) error {
+	var owner models.PrimaryBusinessOwner
+	var smeID uint
+	if err := facades.Orm().Query().Where("id = ?", id).First(&owner); err == nil && owner.SmeID > 0 {
+		smeID = uint(owner.SmeID)
+	}
+
+	if err := s.CrudServiceContract.Delete(id); err != nil {
+		return err
+	}
+
+	if smeID > 0 {
+		smeService := NewSmeService()
+		if _, err := smeService.CalculateFormalisationScore(smeID); err != nil {
+			facades.Log().Warningf("Failed to recalculate formalisation score after primary owner delete: %v", err)
+		}
+		// Recalculate classification (primary owner counts as employee)
+		if _, err := smeService.CalculateClassification(smeID); err != nil {
+			facades.Log().Warningf("Failed to recalculate classification after primary owner delete: %v", err)
+		}
+	}
+	return nil
 }

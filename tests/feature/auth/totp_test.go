@@ -868,6 +868,38 @@ func (s *TOTPTestSuite) TestAPI_Verify2FA_InvalidCode() {
 	s.False(result["success"].(bool))
 }
 
+func (s *TOTPTestSuite) TestAPI_Verify2FA_LocksOutAfterTooManyInvalidCodes() {
+	user, password := s.createTestUser("verify2fa-lockout@example.com")
+	key, _ := s.totpService.GenerateSecret(user.Email)
+	s.totpService.EnableTOTP(user, key.Secret())
+
+	loginBody := fmt.Sprintf(`{"email":"verify2fa-lockout@example.com","password":"%s"}`, password)
+	req, _ := http.NewRequest("POST", s.server.URL+"/api/auth/login", strings.NewReader(loginBody))
+	req.Header.Set("Content-Type", "application/json")
+	resp, _ := s.client.Do(req)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	tempToken := s.parseJSONResponse(body)["data"].(map[string]interface{})["temp_token"].(string)
+
+	verify := func(code string) int {
+		verifyBody := fmt.Sprintf(`{"temp_token":"%s","code":"%s"}`, tempToken, code)
+		req, _ := http.NewRequest("POST", s.server.URL+"/api/auth/verify-2fa", strings.NewReader(verifyBody))
+		req.Header.Set("Content-Type", "application/json")
+		resp, _ := s.client.Do(req)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	// Default limit is 5 failed codes per pending login.
+	for i := 0; i < 5; i++ {
+		s.Equal(http.StatusUnauthorized, verify("000000"))
+	}
+
+	// Even the correct code is now refused: the pending login was cancelled.
+	validCode, _ := totp.GenerateCode(key.Secret(), time.Now())
+	s.Equal(http.StatusUnauthorized, verify(validCode))
+}
+
 func (s *TOTPTestSuite) TestAPI_Verify2FA_WithTOTPCode_Success() {
 	user, password := s.createTestUser("verify2fa-totp@example.com")
 

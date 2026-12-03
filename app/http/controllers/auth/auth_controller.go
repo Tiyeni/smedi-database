@@ -85,10 +85,30 @@ func (r *AuthController) setPending2FALogin(token string, userID uint, ttl time.
 	return facades.Cache().Put(key, string(data), ttl)
 }
 
-// deletePending2FALogin removes a pending 2FA login from Redis
+// deletePending2FALogin removes a pending 2FA login (and its failure counter) from Redis
 func (r *AuthController) deletePending2FALogin(token string) {
-	key := pending2FALoginKeyPrefix + token
-	facades.Cache().Forget(key)
+	facades.Cache().Forget(pending2FALoginKeyPrefix + token)
+	facades.Cache().Forget(pending2FAAttemptsKeyPrefix + token)
+}
+
+// Redis key prefix for failed 2FA attempts against a pending login
+const pending2FAAttemptsKeyPrefix = "2fa_login_attempts:"
+
+// recordFailed2FAAttempt counts a wrong code for a pending login. It returns true (and deletes
+// the pending login) once the configured maximum is reached.
+func (r *AuthController) recordFailed2FAAttempt(token string, login *pending2FALoginWeb) bool {
+	key := pending2FAAttemptsKeyPrefix + token
+	attempts := facades.Cache().GetInt(key, 0) + 1
+	if attempts >= facades.Config().GetInt("auth.two_factor_max_attempts", 5) {
+		r.deletePending2FALogin(token)
+		return true
+	}
+	ttl := time.Until(login.ExpiresAt)
+	if ttl <= 0 {
+		ttl = time.Minute
+	}
+	_ = facades.Cache().Put(key, attempts, ttl)
+	return false
 }
 
 // generateTempToken generates a secure random token
@@ -420,6 +440,14 @@ func (r *AuthController) Verify2FA(ctx http.Context) http.Response {
 	}
 
 	if !valid {
+		// Count the failure; after too many, cancel the pending login so the code can't be
+		// brute-forced within the temp token's lifetime.
+		if r.recordFailed2FAAttempt(tempToken, pendingLogin) {
+			return ctx.Response().Json(http.StatusGone, http.Json{
+				"success": false,
+				"message": "Too many invalid codes. Please log in again.",
+			})
+		}
 		return ctx.Response().Json(http.StatusUnauthorized, http.Json{
 			"success": false,
 			"message": "Invalid 2FA code",

@@ -28,6 +28,7 @@ type APIAuthController struct {
 type pending2FALogin struct {
 	UserID    uint
 	ExpiresAt time.Time
+	Attempts  int
 }
 
 func NewAPIAuthController() *APIAuthController {
@@ -245,6 +246,29 @@ func (c *APIAuthController) Verify2FA(ctx http.Context) http.Response {
 	}
 
 	if !valid {
+		// Count the failure; after too many, cancel the pending login so the code can't be
+		// brute-forced within the temp token's lifetime.
+		maxAttempts := facades.Config().GetInt("auth.two_factor_max_attempts", 5)
+		c.pending2FALoginsLock.Lock()
+		current, stillPending := c.pending2FALogins[request.TempToken]
+		locked := false
+		if stillPending {
+			current.Attempts++
+			if current.Attempts >= maxAttempts {
+				delete(c.pending2FALogins, request.TempToken)
+				locked = true
+			} else {
+				c.pending2FALogins[request.TempToken] = current
+			}
+		}
+		c.pending2FALoginsLock.Unlock()
+
+		if locked {
+			return ctx.Response().Json(http.StatusUnauthorized, http.Json{
+				"success": false,
+				"message": "Too many invalid codes. Please log in again.",
+			})
+		}
 		return ctx.Response().Json(http.StatusUnauthorized, http.Json{
 			"success": false,
 			"message": "Invalid 2FA code",

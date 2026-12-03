@@ -324,9 +324,9 @@ func Api(router route.Router) {
 		protectedRouter.Prefix("2fa").Group(func(twoFaRouter route.Router) {
 			twoFaRouter.Get("/status", totpController.Status)
 			twoFaRouter.Post("/setup", totpController.Setup)
-			twoFaRouter.Post("/verify", totpController.Verify)
-			twoFaRouter.Post("/disable", totpController.Disable)
-			twoFaRouter.Post("/backup-codes", totpController.RegenerateBackupCodes)
+			twoFaRouter.Middleware(middleware.ThrottleTwoFactor()).Post("/verify", totpController.Verify)
+			twoFaRouter.Middleware(middleware.ThrottleTwoFactor()).Post("/disable", totpController.Disable)
+			twoFaRouter.Middleware(middleware.ThrottleTwoFactor()).Post("/backup-codes", totpController.RegenerateBackupCodes)
 		})
 
 	})
@@ -334,8 +334,8 @@ func Api(router route.Router) {
 	// This Prefix("auth") group will also be relative to the router passed in.
 	// If called from RouteServiceProvider's /api group, this becomes /api/auth
 	router.Prefix("auth").Group(func(authRouter route.Router) {
-		authRouter.Post("/login", apiAuthController.Login)
-		authRouter.Post("/verify-2fa", apiAuthController.Verify2FA) // 2FA verification during login (no auth required)
+		authRouter.Middleware(middleware.ThrottleLogin()).Post("/login", apiAuthController.Login)
+		authRouter.Middleware(middleware.ThrottleTwoFactor()).Post("/verify-2fa", apiAuthController.Verify2FA) // 2FA verification during login (no auth required)
 		authRouter.Middleware(jwtAuth, require2FA).Post("/logout", apiAuthController.Logout)
 		authRouter.Middleware(jwtAuth, require2FA).Get("/me", apiAuthController.Me)
 	})

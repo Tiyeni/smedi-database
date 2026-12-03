@@ -73,8 +73,8 @@ func Web() {
 	myApplicationsPageController := myapplications.NewMyApplicationsPageController()
 	directoryController := directory.NewDirectoryController()
 
-	facades.Route().Post("/login", authController.Login)
-	facades.Route().Post("/verify-2fa", authController.Verify2FA) // 2FA verification during web login
+	facades.Route().Middleware(middleware.ThrottleLogin()).Post("/login", authController.Login)
+	facades.Route().Middleware(middleware.ThrottleTwoFactor()).Post("/verify-2fa", authController.Verify2FA) // 2FA verification during web login
 	facades.Route().Get("/login", func(ctx http.Context) http.Response {
 		return inertiaHelper.Render(ctx, "auth/Login", map[string]interface{}{
 			"version": support.Version,

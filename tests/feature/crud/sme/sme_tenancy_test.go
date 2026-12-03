@@ -263,3 +263,47 @@ func (s *SmeTenancyTestSuite) TestMySmeUpdateIgnoresAdminFields() {
 	s.NotEqual("Medium", sme.Classification)
 	s.Equal("USME-Own Business", sme.UsmeNumber)
 }
+
+func (s *SmeTenancyTestSuite) directorySearch(withAuth bool) []interface{} {
+	req, _ := http.NewRequest("GET", s.server.URL+"/api/directory/search?search=Business", nil)
+	if withAuth {
+		req.AddCookie(s.authCookie)
+	}
+	resp, err := s.client.Do(req)
+	s.Require().Nil(err)
+	defer resp.Body.Close()
+	s.Require().Equal(http.StatusOK, resp.StatusCode)
+	raw, _ := io.ReadAll(resp.Body)
+	var result map[string]interface{}
+	s.Require().Nil(json.Unmarshal(raw, &result))
+	smes, _ := result["smes"].([]interface{})
+	s.Require().NotEmpty(smes)
+	return smes
+}
+
+func (s *SmeTenancyTestSuite) TestDirectoryHidesContactsFromAnonymousViewers() {
+	for _, item := range s.directorySearch(false) {
+		sme := item.(map[string]interface{})
+		s.Empty(sme["contact_phone"])
+		s.Empty(sme["contact_email"])
+	}
+}
+
+func (s *SmeTenancyTestSuite) TestDirectoryShowsContactsToQualifiedViewers() {
+	// Below the threshold: still hidden.
+	_, err := facades.Orm().Query().Exec(
+		"INSERT INTO business_formalisation (sme_id, formalisation_score, created_at, updated_at) VALUES (?, 10, NOW(), NOW())",
+		s.ownSmeID,
+	)
+	s.Require().Nil(err)
+	for _, item := range s.directorySearch(true) {
+		s.Empty(item.(map[string]interface{})["contact_email"])
+	}
+
+	// Linked MSME (via primary owner email) meets the threshold: visible.
+	_, err = facades.Orm().Query().Exec("UPDATE business_formalisation SET formalisation_score = 90 WHERE sme_id = ?", s.ownSmeID)
+	s.Require().Nil(err)
+	for _, item := range s.directorySearch(true) {
+		s.NotEmpty(item.(map[string]interface{})["contact_email"])
+	}
+}

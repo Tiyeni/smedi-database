@@ -80,8 +80,8 @@ func Api(router route.Router) {
 		docsRouter.Get("/swagger.yaml", swaggerController.ServeSwaggerYAML)
 	})
 
-	// Public SME Directory API (no auth required)
-	router.Get("/directory/search", directoryController.SearchDirectory)
+	// Public SME Directory API (no auth required; optional auth decides contact visibility)
+	router.Middleware(optionalAuth).Get("/directory/search", directoryController.SearchDirectory)
 
 	// Book resource routes (with optional auth for scoped permissions)
 	router.Middleware(optionalAuth).Group(func(optionalAuthRouter route.Router) {

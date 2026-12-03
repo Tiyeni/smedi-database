@@ -246,7 +246,7 @@ func (c *SearchController) searchProcurements(query string) []SearchResult {
 				Title:    procurement.Invitation,
 				Subtitle: subtitle,
 				Type:     "procurement",
-				URL:      fmt.Sprintf("/admin/procurements?search=%s", url.QueryEscape(procurement.Invitation)),
+				URL:      fmt.Sprintf("/admin/procurement-notices?search=%s", url.QueryEscape(procurement.Invitation)),
 			})
 		}
 	}

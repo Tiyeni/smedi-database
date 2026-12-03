@@ -160,8 +160,9 @@ export function CrudPage<T extends { id: number }>({
     const [searchTerm, setSearchTerm] = React.useState(filters?.search || '');
     const [activeFilters, setActiveFilters] = React.useState(() => {
         if (!filters?.filters) return {};
-        // Exclude the __custom_filters key from activeFilters (that's for dynamic filters)
-        const {__custom_filters, ...customFilters} = filters.filters;
+        // Exclude the __custom_filters key from activeFilters (that's for dynamic filters), and the
+        // one-shot ?create=1 flag so it isn't carried into later navigations.
+        const {__custom_filters, create, ...customFilters} = filters.filters;
         return customFilters;
     });
     const [showFilters, setShowFilters] = React.useState(false);
@@ -634,6 +635,21 @@ export function CrudPage<T extends { id: number }>({
         setDrawerState({isOpen: true, type: 'create'});
     }, []);
 
+    // Open the create panel when arriving with ?create=1 (used by the sidebar's Quick Create),
+    // then drop the parameter so a refresh doesn't reopen it.
+    React.useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('create') !== '1') return;
+        params.delete('create');
+        const query = params.toString();
+        window.history.replaceState(window.history.state, '', window.location.pathname + (query ? `?${query}` : ''));
+        if (canCreate && CreateForm) {
+            handleCreate();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     const handleEdit = React.useCallback((item: T) => {
         setSelectedItem(item);
         setDrawerState({isOpen: true, type: 'edit'});
@@ -856,8 +872,15 @@ export function CrudPage<T extends { id: number }>({
 
     React.useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
-            // Cmd/Ctrl + C to create new
+            // Cmd/Ctrl + C to create new - but never hijack a real copy (selected text or a
+            // focused input), which this shortcut used to block on every CRUD page.
             if ((e.metaKey || e.ctrlKey) && e.key === 'c' && canCreate && CreateForm) {
+                const target = e.target as HTMLElement | null;
+                const inField = !!target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+                const hasSelection = (window.getSelection()?.toString() ?? '') !== '';
+                if (inField || hasSelection) {
+                    return;
+                }
                 e.preventDefault();
                 handleCreate();
             }

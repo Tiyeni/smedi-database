@@ -43,6 +43,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { useNotifications } from "@/contexts/NotificationContext";
 import { usePermissions } from "@/contexts/PermissionsContext";
+import { useUI } from "@/contexts/UIContext";
 
 interface Notification {
   id: number;
@@ -93,6 +94,9 @@ export function NotificationDrawer({ children, isOpen: controlledIsOpen, onOpenC
 
   const { canPerformAction } = usePermissions();
   const canManageApplications = canPerformAction('applications', 'update');
+  // Staff review applications in the admin list; MSME owners track their own at /applications
+  const applicationsRoute = canManageApplications ? "/admin/applications" : "/applications";
+  const { openMessages } = useUI();
 
   // Load notifications when drawer opens
   React.useEffect(() => {
@@ -171,6 +175,13 @@ export function NotificationDrawer({ children, isOpen: controlledIsOpen, onOpenC
       await markAsRead(notification.id);
     }
 
+    // Message notifications open the Messages drawer rather than navigating away
+    if (notification.type === "message" || notification.type === "mention" || notification.related_type === "message") {
+      setIsOpen(false);
+      openMessages();
+      return;
+    }
+
     // Handle navigation based on notification type
     const route = getNotificationRoute(notification);
     if (route) {
@@ -184,8 +195,7 @@ export function NotificationDrawer({ children, isOpen: controlledIsOpen, onOpenC
     if (notification.related_type) {
       switch (notification.related_type) {
         case "application":
-          // For application notifications, go to admin applications page
-          return "/admin/applications";
+          return applicationsRoute;
         case "event":
         case "procurement":
           // Events and procurement opportunities go to opportunities page
@@ -197,13 +207,10 @@ export function NotificationDrawer({ children, isOpen: controlledIsOpen, onOpenC
     switch (notification.type) {
       case "application_approved":
       case "application_rejected":
-        return "/admin/applications";
+        return applicationsRoute;
       case "event":
       case "procurement":
         return "/opportunities";
-      case "message":
-      case "mention":
-        return "/portal";
       default:
         return null;
     }

@@ -3,10 +3,14 @@ package contracts
 import (
 	"fmt"
 	"reflect"
+	"sync"
 )
 
 // ServiceFactory ensures all services implement required contracts
 type ServiceFactory struct {
+	// mu guards registeredServices: services (e.g. MessageService) are registered at request
+	// time, and concurrent map writes are a fatal, unrecoverable runtime error.
+	mu                 sync.RWMutex
 	registeredServices map[string]CompleteCrudService
 	validationEnabled  bool
 }
@@ -28,7 +32,9 @@ func (sf *ServiceFactory) RegisterService(name string, service CompleteCrudServi
 		}
 	}
 
+	sf.mu.Lock()
 	sf.registeredServices[name] = service
+	sf.mu.Unlock()
 	return nil
 }
 
@@ -41,7 +47,9 @@ func (sf *ServiceFactory) MustRegisterService(name string, service CompleteCrudS
 
 // GetService retrieves a registered service
 func (sf *ServiceFactory) GetService(name string) (CompleteCrudService, error) {
+	sf.mu.RLock()
 	service, exists := sf.registeredServices[name]
+	sf.mu.RUnlock()
 	if !exists {
 		return nil, fmt.Errorf("service '%s' not found", name)
 	}
@@ -50,6 +58,8 @@ func (sf *ServiceFactory) GetService(name string) (CompleteCrudService, error) {
 
 // ListServices returns all registered service names
 func (sf *ServiceFactory) ListServices() []string {
+	sf.mu.RLock()
+	defer sf.mu.RUnlock()
 	names := make([]string, 0, len(sf.registeredServices))
 	for name := range sf.registeredServices {
 		names = append(names, name)
@@ -61,6 +71,8 @@ func (sf *ServiceFactory) ListServices() []string {
 func (sf *ServiceFactory) ValidateAllServices() map[string]ServiceValidationResult {
 	results := make(map[string]ServiceValidationResult)
 
+	sf.mu.RLock()
+	defer sf.mu.RUnlock()
 	for name, service := range sf.registeredServices {
 		results[name] = ValidateServiceImplementation(service)
 	}

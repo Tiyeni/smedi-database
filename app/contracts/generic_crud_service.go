@@ -1298,7 +1298,7 @@ func (s *GenericCrudService[T]) applyCustomFilters(query orm.Query, customFilter
 }
 
 // isAllowedCustomFilterField reports whether field may be used in a custom (JSON) filter:
-// it must be a plain identifier and be either a configured filter field or a field
+// it must be a plain identifier and be a configured filter or search field, or a field
 // advertised by the service's filter definitions.
 func (s *GenericCrudService[T]) isAllowedCustomFilterField(field string) bool {
 	if !IsSafeFilterField(field) {
@@ -1306,6 +1306,11 @@ func (s *GenericCrudService[T]) isAllowedCustomFilterField(field string) bool {
 	}
 	if s.ValidateFilterField(field) {
 		return true
+	}
+	for _, f := range s.searchFields {
+		if f == field {
+			return true
+		}
 	}
 	if provider, ok := s.actualService.(interface {
 		GetFilterDefinitions() []FilterDefinition

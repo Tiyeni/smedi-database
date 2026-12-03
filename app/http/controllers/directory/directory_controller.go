@@ -7,6 +7,7 @@ import (
 	"github.com/goravel/framework/facades"
 	"github.com/goravel/framework/support"
 
+	"smedi-sme-db/app/auth"
 	inertiaHelper "smedi-sme-db/app/http/inertia"
 	"smedi-sme-db/app/http/requests"
 	"smedi-sme-db/app/models"
@@ -72,26 +73,8 @@ func (c *DirectoryController) ShowDirectory(ctx http.Context) http.Response {
 	// Get filter options
 	filters := c.getFilterOptions()
 
-	// Get the minimum score from env with fallback to default
-	minScore := facades.Config().GetInt("DIRECTORY_CONTACT_VIEW_MIN_SCORE", defaultContactViewMinScore)
-	if minScore <= 0 {
-		minScore = defaultContactViewMinScore
-	}
-
-	// Get the user's formalisation score
-	userFormalisationScore := 0
-	var user models.User
-	if err := facades.Auth(ctx).User(&user); err == nil && user.ID > 0 {
-		// Find the user's linked SME
-		var sme models.Sme
-		if err := facades.Orm().Query().Where("contact_email = ?", user.Email).First(&sme); err == nil && sme.ID > 0 {
-			// Get the formalisation record for this SME
-			var formalisation models.BusinessFormalisation
-			if err := facades.Orm().Query().Where("sme_id = ?", sme.ID).First(&formalisation); err == nil && formalisation.ID > 0 {
-				userFormalisationScore = formalisation.FormalisationScore
-			}
-		}
-	}
+	minScore := contactViewMinScore()
+	userFormalisationScore := viewerFormalisationScore(ctx)
 
 	// Start with empty results - user must search or filter
 	return inertiaHelper.Render(ctx, "Directory/Index", map[string]interface{}{
@@ -138,6 +121,16 @@ func (c *DirectoryController) SearchDirectory(ctx http.Context) http.Response {
 
 	// Fetch SMEs
 	smes, total := c.fetchPublicSmes(search, sectors, districts, page, pageSize)
+
+	// Contact details are only released to viewers whose MSME meets the minimum
+	// formalisation score. This must be enforced here, not only in the UI.
+	if viewerFormalisationScore(ctx) < contactViewMinScore() {
+		for i := range smes {
+			smes[i].ContactPhone = ""
+			smes[i].ContactEmail = ""
+			smes[i].Website = nil
+		}
+	}
 	totalPages := int((total + int64(pageSize) - 1) / int64(pageSize))
 
 	return ctx.Response().Success().Json(http.Json{
@@ -162,9 +155,7 @@ func (c *DirectoryController) fetchPublicSmes(search string, sectors, districts 
 	// Apply search filter
 	if search != "" {
 		searchPattern := "%" + search + "%"
-		query = query.Where(func(q interface{}) {
-			// Type assert to get the underlying query builder
-		}).Where("(name ILIKE ? OR usme_number ILIKE ? OR sector ILIKE ? OR district ILIKE ? OR business_description ILIKE ?)",
+		query = query.Where("(name ILIKE ? OR usme_number ILIKE ? OR sector ILIKE ? OR district ILIKE ? OR business_description ILIKE ?)",
 			searchPattern, searchPattern, searchPattern, searchPattern, searchPattern)
 	}
 
@@ -324,4 +315,48 @@ func (c *DirectoryController) getDistrictOptions() []DistrictGroup {
 	}
 
 	return districtGroups
+}
+
+// contactViewMinScore returns the minimum formalisation score needed to see contact details.
+func contactViewMinScore() int {
+	minScore := facades.Config().GetInt("DIRECTORY_CONTACT_VIEW_MIN_SCORE", defaultContactViewMinScore)
+	if minScore <= 0 {
+		minScore = defaultContactViewMinScore
+	}
+	return minScore
+}
+
+// viewerFormalisationScore returns the highest formalisation score among the MSMEs linked to
+// the authenticated user (as primary owner, additional member, or MSME contact email).
+// Anonymous viewers score 0.
+func viewerFormalisationScore(ctx http.Context) int {
+	var user models.User
+	if err := facades.Auth(ctx).User(&user); err != nil || user.ID == 0 || user.Email == "" {
+		return 0
+	}
+
+	smeIDs := auth.LinkedSmeIDs(user.Email)
+	var contactSmeIDs []uint
+	if err := facades.Orm().Query().Model(&models.Sme{}).Where("contact_email = ?", user.Email).Pluck("id", &contactSmeIDs); err == nil {
+		smeIDs = append(smeIDs, contactSmeIDs...)
+	}
+	if len(smeIDs) == 0 {
+		return 0
+	}
+
+	ids := make([]interface{}, len(smeIDs))
+	for i, id := range smeIDs {
+		ids[i] = id
+	}
+	var scores []int
+	if err := facades.Orm().Query().Model(&models.BusinessFormalisation{}).WhereIn("sme_id", ids).Pluck("formalisation_score", &scores); err != nil {
+		return 0
+	}
+	best := 0
+	for _, score := range scores {
+		if score > best {
+			best = score
+		}
+	}
+	return best
 }

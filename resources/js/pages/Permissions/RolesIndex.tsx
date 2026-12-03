@@ -74,11 +74,9 @@ export default function RolesIndex({
   };
 
   // Create additional actions (beyond the default View/Edit/Delete that CrudPage provides)
+  // Activate/Deactivate, Duplicate and Assign Users are hidden until their API routes / page
+  // exist. Role status can be changed from the edit form.
   const additionalActions = createRoleAdditionalActions({
-    onActivate: permissions.canEdit ? roleActionHandlers.handleActivateRole : undefined,
-    onDeactivate: permissions.canEdit ? roleActionHandlers.handleDeactivateRole : undefined,
-    onDuplicate: permissions.canCreate ? roleActionHandlers.handleDuplicateRole : undefined,
-    onAssignUsers: permissions.canManage ? roleActionHandlers.handleAssignUsers : undefined,
     onManagePermissions: permissions.canManage ? roleActionHandlers.handleManagePermissions : undefined,
   });
 

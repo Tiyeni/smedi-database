@@ -73,8 +73,10 @@ func NewMessageService() *MessageService {
 				return fmt.Errorf("recipient not found or inactive")
 			}
 
-			// Check messaging permissions
-			if !sender.CanMessageUser(&recipient) {
+			// Check messaging permissions. Starting a conversation follows the role hierarchy,
+			// but anyone may reply to a user who has messaged them (e.g. an MSME owner replying
+			// to SMEDI staff, who sit above them in the hierarchy).
+			if !sender.CanMessageUser(&recipient) && !hasReceivedMessageFrom(sender.ID, recipient.ID) {
 				return fmt.Errorf("insufficient permissions to message this user")
 			}
 
@@ -795,4 +797,13 @@ func (s *MessageService) GetColumnMapping() map[string]string {
 		"createdAt":   "created_at",
 		"updatedAt":   "updated_at",
 	}
+}
+
+// hasReceivedMessageFrom reports whether userID has received a direct message from otherID
+// (including broadcasts, which are stored as one message per recipient).
+func hasReceivedMessageFrom(userID, otherID uint) bool {
+	count, err := facades.Orm().Query().Model(&models.Message{}).
+		Where("recipient_id = ? AND sender_id = ?", userID, otherID).
+		Count()
+	return err == nil && count > 0
 }

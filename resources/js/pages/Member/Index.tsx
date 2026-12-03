@@ -176,6 +176,7 @@ export default function MemberIndex({
             filters={filters}
             title="Team Members"
             resourceName="additional_business_members"
+            route="/portal"
             displayName="Additional Member"
             columns={isMobile ? memberColumnsMobile : memberColumns}
             customFilters={memberFilters}

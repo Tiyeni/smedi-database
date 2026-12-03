@@ -86,8 +86,13 @@ func init() {
 		"host": config.Env("APP_HOST", "127.0.0.1"),
 		// HTTP Port
 		"port": config.Env("APP_PORT", "3500"),
-		// HTTP Timeout, default is 3 seconds (use higher value for testing with bcrypt)
-		"request_timeout": config.Env("HTTP_REQUEST_TIMEOUT", 3),
+		// The framework's built-in timeout applies to every route and cannot exclude
+		// long-lived streams (it cancels SSE connections), so it is disabled here.
+		// The per-request timeout is applied by middleware.RequestTimeout instead.
+		"request_timeout": 0,
+		// Per-request handler timeout in seconds (use higher value for testing with bcrypt).
+		// Streaming endpoints such as /api/sse/stream are exempt.
+		"handler_timeout": config.Env("HTTP_REQUEST_TIMEOUT", 3),
 
 		// HTTP Client Configuration
 		"client": map[string]any{

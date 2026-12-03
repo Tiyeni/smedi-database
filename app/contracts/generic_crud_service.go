@@ -1250,6 +1250,26 @@ func (s *GenericCrudService[T]) setFieldsRecursivelyHelper(modelValue reflect.Va
 
 // applyCustomFilters applies custom filter conditions to a query
 func (s *GenericCrudService[T]) applyCustomFilters(query orm.Query, customFilters interface{}) orm.Query {
+	// Every field in the filter tree must be one this service explicitly exposes for filtering.
+	// Field names are interpolated into SQL, so this allow-list is what prevents SQL injection.
+	var fields []string
+	switch filter := customFilters.(type) {
+	case *FilterCondition:
+		fields = filter.Fields()
+	case *CompoundFilter:
+		fields = filter.Fields()
+	}
+	for _, field := range fields {
+		if !s.isAllowedCustomFilterField(field) {
+			if logger := facades.Log(); logger != nil {
+				logger.Warning("Rejected custom filter with disallowed field", map[string]interface{}{
+					"service": s.tableName,
+					"field":   field,
+				})
+			}
+			return query
+		}
+	}
 
 	switch filter := customFilters.(type) {
 	case *FilterCondition:
@@ -1275,6 +1295,33 @@ func (s *GenericCrudService[T]) applyCustomFilters(query orm.Query, customFilter
 	}
 
 	return query
+}
+
+// isAllowedCustomFilterField reports whether field may be used in a custom (JSON) filter:
+// it must be a plain identifier and be a configured filter or search field, or a field
+// advertised by the service's filter definitions.
+func (s *GenericCrudService[T]) isAllowedCustomFilterField(field string) bool {
+	if !IsSafeFilterField(field) {
+		return false
+	}
+	if s.ValidateFilterField(field) {
+		return true
+	}
+	for _, f := range s.searchFields {
+		if f == field {
+			return true
+		}
+	}
+	if provider, ok := s.actualService.(interface {
+		GetFilterDefinitions() []FilterDefinition
+	}); ok {
+		for _, def := range provider.GetFilterDefinitions() {
+			if def.Field == field {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // applyFieldMapping applies frontend->database field mapping to data

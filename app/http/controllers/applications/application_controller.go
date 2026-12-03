@@ -293,6 +293,11 @@ func (c *ApplicationController) SubmitAmendment(ctx http.Context) http.Response 
 		return c.BadRequestResponse(ctx, "Validation failed", errorMap)
 	}
 
+	// Only users linked to the MSME (owner or member) may request changes to it.
+	if !canRequestAmendment(&user, amendmentRequest.SmeID) {
+		return c.ForbiddenResponse(ctx, "You can only request changes for your own MSME")
+	}
+
 	// Build the proposed changes struct
 	proposed := services.FormalisationAmendmentData{
 		RegistrationNumber:      amendmentRequest.RegistrationNumber,
@@ -342,6 +347,10 @@ func (c *ApplicationController) CheckPendingAmendment(ctx http.Context) http.Res
 		return c.BadRequestResponse(ctx, "Invalid MSME ID", nil)
 	}
 
+	if !canRequestAmendment(&user, uint(smeID)) {
+		return c.ForbiddenResponse(ctx, "You can only view your own MSME")
+	}
+
 	// Check for pending amendment
 	hasPending, err := c.applicationService.HasPendingAmendment(uint(smeID))
 	if err != nil {
@@ -355,4 +364,22 @@ func (c *ApplicationController) CheckPendingAmendment(ctx http.Context) http.Res
 	return c.SuccessResponse(ctx, map[string]interface{}{
 		"has_pending_amendment": hasPending,
 	}, "Pending amendment status retrieved")
+}
+
+// canRequestAmendment reports whether the user may file (or check) formalisation amendments for
+// the MSME: they must be linked to it as primary owner or additional member. Super admins are
+// allowed for support purposes.
+func canRequestAmendment(user *models.User, smeID uint) bool {
+	if smeID == 0 {
+		return false
+	}
+	if user.IsSuperAdminUser() {
+		return true
+	}
+	for _, id := range auth.LinkedSmeIDs(user.Email) {
+		if id == smeID {
+			return true
+		}
+	}
+	return false
 }

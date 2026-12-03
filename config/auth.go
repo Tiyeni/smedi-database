@@ -51,5 +51,13 @@ func init() {
 		// Users without 2FA will receive a "2FA required" error and should be
 		// redirected to set up 2FA before accessing protected resources.
 		"require_2fa": config.Env("AUTH_REQUIRE_2FA", false),
+
+		// Rate limits (requests per minute per client IP) for login and 2FA verification.
+		// 0 means "use the built-in default" (10 for login, 5 for 2FA; relaxed when APP_ENV=testing).
+		"login_rate_limit":      config.Env("AUTH_LOGIN_RATE_LIMIT", 0),
+		"two_factor_rate_limit": config.Env("AUTH_2FA_RATE_LIMIT", 0),
+
+		// Failed 2FA codes allowed per pending login before the user must log in again.
+		"two_factor_max_attempts": config.Env("AUTH_2FA_MAX_ATTEMPTS", 5),
 	})
 }

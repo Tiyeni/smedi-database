@@ -235,12 +235,10 @@ export default function UsersIndex({
   };
 
   // Create additional actions using the extracted handlers
+  // Activate/Deactivate, Reset Password, Impersonate and Send Welcome Email are hidden until
+  // their API routes exist (and, for the email actions, until mail is configured). Activation
+  // can be changed from the edit form.
   const additionalActions = createUserAdditionalActions({
-    onActivate: permissions.canEdit ? userActionHandlers.activate : undefined,
-    onDeactivate: permissions.canEdit ? userActionHandlers.deactivate : undefined,
-    onResetPassword: permissions.canEdit ? userActionHandlers.resetPassword : undefined,
-    onImpersonate: permissions.canManage ? userActionHandlers.impersonate : undefined,
-    onSendWelcomeEmail: permissions.canEdit ? userActionHandlers.sendWelcomeEmail : undefined,
     onAssignToSme: permissions.canEdit ? handleAssignToSmeClick : undefined,
   });
 
@@ -258,8 +256,6 @@ export default function UsersIndex({
   
   const pageActions = createPageActions(
     getUserPageActions(permissions, {
-      onImport: () => setShowImportDialog(true),
-      onExport: () => setShowExportDialog(true),
       onRefresh: handleRefresh,
     })
   );
@@ -289,7 +285,7 @@ export default function UsersIndex({
           createForm={CreateFormWithRoles}
           editForm={EditFormWithRoles}
           detailView={UserDetailView}
-          onBulkAction={handleBulkAction}
+          // Bulk delete/status/export are hidden until their API routes exist
           onRefresh={handleRefresh}
           canCreate={permissions.canCreate}
           canEdit={permissions.canEdit}

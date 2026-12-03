@@ -123,6 +123,7 @@ export default function MyApplicationsIndex({
             filters={filters}
             title="Applications"
             resourceName="my-applications"
+            route="/applications"
             columns={isMobile ? myApplicationColumnsMobile : myApplicationColumns}
             paginationConfig={meta?.pagination}
             detailView={ApplicationDetailView}

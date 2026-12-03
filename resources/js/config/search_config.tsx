@@ -87,7 +87,7 @@ export const SEARCH_ENTITIES: SearchEntityConfig[] = [
       light: 'bg-purple-100 text-purple-800',
       dark: 'dark:bg-purple-900/30 dark:text-purple-400',
     },
-    urlPrefix: '/admin/procurements',
+    urlPrefix: '/admin/procurement-notices',
   },
   {
     type: 'user',

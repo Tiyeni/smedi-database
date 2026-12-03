@@ -28,6 +28,7 @@ type APIAuthController struct {
 type pending2FALogin struct {
 	UserID    uint
 	ExpiresAt time.Time
+	Attempts  int
 }
 
 func NewAPIAuthController() *APIAuthController {
@@ -245,6 +246,29 @@ func (c *APIAuthController) Verify2FA(ctx http.Context) http.Response {
 	}
 
 	if !valid {
+		// Count the failure; after too many, cancel the pending login so the code can't be
+		// brute-forced within the temp token's lifetime.
+		maxAttempts := facades.Config().GetInt("auth.two_factor_max_attempts", 5)
+		c.pending2FALoginsLock.Lock()
+		current, stillPending := c.pending2FALogins[request.TempToken]
+		locked := false
+		if stillPending {
+			current.Attempts++
+			if current.Attempts >= maxAttempts {
+				delete(c.pending2FALogins, request.TempToken)
+				locked = true
+			} else {
+				c.pending2FALogins[request.TempToken] = current
+			}
+		}
+		c.pending2FALoginsLock.Unlock()
+
+		if locked {
+			return ctx.Response().Json(http.StatusUnauthorized, http.Json{
+				"success": false,
+				"message": "Too many invalid codes. Please log in again.",
+			})
+		}
 		return ctx.Response().Json(http.StatusUnauthorized, http.Json{
 			"success": false,
 			"message": "Invalid 2FA code",
@@ -288,16 +312,10 @@ func (c *APIAuthController) completeLogin(ctx http.Context, user *models.User) h
 		Expires:  expiry,
 		Path:     "/",
 		HttpOnly: true,
+		SameSite: "lax",
+		Secure:   isSecureRequest(ctx),
 	})
 
-	// Set a non-HttpOnly cookie for SSE connections (JavaScript needs to read this)
-	ctx.Response().Cookie(http.Cookie{
-		Name:     "sse_token",
-		Value:    token,
-		Expires:  expiry,
-		Path:     "/",
-		HttpOnly: false,
-	})
 
 	// Log login activity
 	c.activityService.LogActivity(ctx, user.ID, models.ActivityLogin, "User logged in", nil)
@@ -343,6 +361,8 @@ func (c *APIAuthController) Logout(ctx http.Context) http.Response {
 		Expires:  time.Now().Add(-time.Hour),
 		Path:     "/",
 		HttpOnly: true,
+		SameSite: "lax",
+		Secure:   isSecureRequest(ctx),
 	})
 	ctx.Response().Cookie(http.Cookie{
 		Name:     "sse_token",

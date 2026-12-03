@@ -3,9 +3,19 @@ package contracts
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"strconv"
 	"time"
 )
+
+// safeFilterFieldPattern matches a plain column identifier, optionally table-qualified.
+// Filter fields are interpolated into SQL, so anything else must be rejected.
+var safeFilterFieldPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$`)
+
+// IsSafeFilterField reports whether field is a plain SQL identifier that is safe to interpolate.
+func IsSafeFilterField(field string) bool {
+	return safeFilterFieldPattern.MatchString(field)
+}
 
 // FilterType represents the data type of a filter field
 type FilterType string
@@ -413,6 +423,11 @@ func (fc FilterCondition) ToSQL() (string, []interface{}) {
 	var sql string
 	var args []interface{}
 
+	// Field is interpolated into the SQL string; never emit SQL for anything but a plain identifier.
+	if !IsSafeFilterField(fc.Field) {
+		return "", []interface{}{}
+	}
+
 	switch fc.Operator {
 	case OperatorEquals:
 		sql = fmt.Sprintf("%s = ?", fc.Field)
@@ -551,10 +566,34 @@ func (fc FilterCondition) ToSQL() (string, []interface{}) {
 	return sql, args
 }
 
+// Fields returns the field referenced by this condition.
+func (fc FilterCondition) Fields() []string {
+	return []string{fc.Field}
+}
+
 // CompoundFilter represents a compound filter with AND/OR logic
 type CompoundFilter struct {
 	Logic      LogicOperator `json:"logic"`
 	Conditions []interface{} `json:"conditions"` // Can be FilterCondition or CompoundFilter
+}
+
+// Fields returns every field referenced anywhere in the compound filter tree,
+// mirroring the condition types handled by ToSQL.
+func (cf CompoundFilter) Fields() []string {
+	var fields []string
+	for _, condition := range cf.Conditions {
+		switch c := condition.(type) {
+		case FilterCondition:
+			fields = append(fields, c.Fields()...)
+		case CompoundFilter:
+			fields = append(fields, c.Fields()...)
+		case map[string]interface{}:
+			if fc, err := parseFilterConditionFromMap(c); err == nil {
+				fields = append(fields, fc.Fields()...)
+			}
+		}
+	}
+	return fields
 }
 
 // ToSQL converts the compound filter to SQL with placeholders
@@ -589,7 +628,11 @@ func (cf CompoundFilter) ToSQL() (string, []interface{}) {
 		return "", []interface{}{}
 	}
 
-	separator := fmt.Sprintf(" %s ", cf.Logic)
+	logic := cf.Logic
+	if logic != LogicAND && logic != LogicOR {
+		logic = LogicAND
+	}
+	separator := fmt.Sprintf(" %s ", logic)
 	combinedSQL := fmt.Sprintf("(%s)", joinStrings(sqlParts, separator))
 
 	return combinedSQL, allArgs

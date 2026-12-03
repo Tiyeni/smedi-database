@@ -79,8 +79,10 @@ func (c *SSEController) Stream(ctx http.Context) http.Response {
 	keepAliveTicker := time.NewTicker(30 * time.Second)
 	defer keepAliveTicker.Stop()
 
-	// Create a done channel to detect client disconnect
-	done := make(chan bool)
+	// Create a done channel to detect client disconnect. Buffered so the watcher goroutine can
+	// always complete its send and exit, even if the loop below has already returned (write
+	// failure or closed event channel); otherwise it would leak one goroutine per connection.
+	done := make(chan bool, 1)
 	go func() {
 		// Monitor for client disconnect using the origin request context
 		<-ctx.Request().Origin().Context().Done()

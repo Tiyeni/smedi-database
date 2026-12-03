@@ -1,5 +1,5 @@
 import React from 'react';
-import { Users, Shield, Upload, Download, RefreshCw } from 'lucide-react';
+import { Users, Shield, RefreshCw } from 'lucide-react';
 import { 
   StatsCardConfig, 
   PageActionConfig, 
@@ -77,28 +77,13 @@ export const userSimpleFilters = (stats: any): SimpleFilterConfig[] => [
 /**
  * Page action configurations for users
  */
+// Import/Export are not listed: no import/export dialog or API exists yet.
 export const getUserPageActions = (
   permissions: any,
   handlers: {
-    onImport: () => void;
-    onExport: () => void;
     onRefresh: () => void;
   }
 ): PageActionConfig[] => [
-  {
-    key: 'import',
-    label: 'Import Users',
-    icon: <Upload className="h-4 w-4" />,
-    handler: handlers.onImport,
-    permission: permissions.canManage,
-  },
-  {
-    key: 'export',
-    label: 'Export Users',
-    icon: <Download className="h-4 w-4" />,
-    handler: handlers.onExport,
-    permission: permissions.canManage,
-  },
   {
     key: 'refresh',
     label: 'Refresh',

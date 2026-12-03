@@ -353,6 +353,27 @@ func (s *MessagePermissionTestSuite) TestSendMessage_DeniedByPermission() {
 	s.Contains(err.Error(), "insufficient permissions", "Error should mention insufficient permissions")
 }
 
+// Test: a lower-level user may reply to someone who messaged them (e.g. an MSME owner
+// replying to SMEDI staff), but still cannot start a conversation with them.
+func (s *MessagePermissionTestSuite) TestSendMessage_ReplyToHigherLevelSender() {
+	// No prior message: denied
+	_, err := s.messageService.SendMessage(s.member.ID, s.admin.ID, "Unprompted", models.MessageTypeDirect)
+	s.Error(err)
+
+	// Admin messages the member
+	_, err = s.messageService.SendMessage(s.admin.ID, s.member.ID, "Hello from SMEDI", models.MessageTypeDirect)
+	s.Require().NoError(err)
+
+	// The member can now reply to that admin
+	reply, err := s.messageService.SendMessage(s.member.ID, s.admin.ID, "Thanks, a question...", models.MessageTypeDirect)
+	s.NoError(err, "member should be able to reply to a user who messaged them")
+	s.NotNil(reply)
+
+	// ...but not to a different higher-level user who never messaged them
+	_, err = s.messageService.SendMessage(s.member.ID, s.moderator.ID, "Hi", models.MessageTypeDirect)
+	s.Error(err)
+}
+
 // Test: Notification is created when message is sent
 func (s *MessagePermissionTestSuite) TestSendMessage_CreatesNotification() {
 	// Admin sending to member

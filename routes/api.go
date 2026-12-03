@@ -80,8 +80,8 @@ func Api(router route.Router) {
 		docsRouter.Get("/swagger.yaml", swaggerController.ServeSwaggerYAML)
 	})
 
-	// Public SME Directory API (no auth required)
-	router.Get("/directory/search", directoryController.SearchDirectory)
+	// Public SME Directory API (no auth required; optional auth decides contact visibility)
+	router.Middleware(optionalAuth).Get("/directory/search", directoryController.SearchDirectory)
 
 	// Book resource routes (with optional auth for scoped permissions)
 	router.Middleware(optionalAuth).Group(func(optionalAuthRouter route.Router) {
@@ -324,9 +324,9 @@ func Api(router route.Router) {
 		protectedRouter.Prefix("2fa").Group(func(twoFaRouter route.Router) {
 			twoFaRouter.Get("/status", totpController.Status)
 			twoFaRouter.Post("/setup", totpController.Setup)
-			twoFaRouter.Post("/verify", totpController.Verify)
-			twoFaRouter.Post("/disable", totpController.Disable)
-			twoFaRouter.Post("/backup-codes", totpController.RegenerateBackupCodes)
+			twoFaRouter.Middleware(middleware.ThrottleTwoFactor()).Post("/verify", totpController.Verify)
+			twoFaRouter.Middleware(middleware.ThrottleTwoFactor()).Post("/disable", totpController.Disable)
+			twoFaRouter.Middleware(middleware.ThrottleTwoFactor()).Post("/backup-codes", totpController.RegenerateBackupCodes)
 		})
 
 	})
@@ -334,8 +334,8 @@ func Api(router route.Router) {
 	// This Prefix("auth") group will also be relative to the router passed in.
 	// If called from RouteServiceProvider's /api group, this becomes /api/auth
 	router.Prefix("auth").Group(func(authRouter route.Router) {
-		authRouter.Post("/login", apiAuthController.Login)
-		authRouter.Post("/verify-2fa", apiAuthController.Verify2FA) // 2FA verification during login (no auth required)
+		authRouter.Middleware(middleware.ThrottleLogin()).Post("/login", apiAuthController.Login)
+		authRouter.Middleware(middleware.ThrottleTwoFactor()).Post("/verify-2fa", apiAuthController.Verify2FA) // 2FA verification during login (no auth required)
 		authRouter.Middleware(jwtAuth, require2FA).Post("/logout", apiAuthController.Logout)
 		authRouter.Middleware(jwtAuth, require2FA).Get("/me", apiAuthController.Me)
 	})
@@ -354,14 +354,14 @@ func Api(router route.Router) {
 
 	// SME Portal Event Routes (for SME users to attend/unattend events)
 	portalEventsController := portal.NewPortalEventsController()
-	router.Middleware(jwtAuth).Prefix("portal/events").Group(func(portalEventRouter route.Router) {
+	router.Middleware(jwtAuth, require2FA).Prefix("portal/events").Group(func(portalEventRouter route.Router) {
 		portalEventRouter.Post("/{id}/attend", portalEventsController.Attend)
 		portalEventRouter.Delete("/{id}/attend", portalEventsController.Unattend)
 	})
 
 	// SME Portal Opportunities Routes (for SME users to show/withdraw interest)
 	opportunitiesController := opportunities.NewOpportunitiesPageController()
-	router.Middleware(jwtAuth).Prefix("portal/opportunities").Group(func(opportunitiesRouter route.Router) {
+	router.Middleware(jwtAuth, require2FA).Prefix("portal/opportunities").Group(func(opportunitiesRouter route.Router) {
 		opportunitiesRouter.Post("/{id}/interest", opportunitiesController.ShowInterest)
 		opportunitiesRouter.Delete("/{id}/interest", opportunitiesController.WithdrawInterest)
 	})

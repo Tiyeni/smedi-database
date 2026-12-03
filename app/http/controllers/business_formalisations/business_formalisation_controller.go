@@ -28,6 +28,11 @@ func NewBusinessFormalisationController() *BusinessFormalisationController {
 		businessFormalisationService,
 	).
 		WithAuthChecker(func(ctx http.Context, action string, resource interface{}) error {
+			// MSME portal users may only act on their own MSME.
+			if err := auth.CheckSmeTenancy(ctx, action, resource); err != nil {
+				return err
+			}
+
 			scopedHelper := auth.GetScopedPermissionHelper()
 
 			// Map generic actions to permission actions
@@ -64,6 +69,11 @@ func NewBusinessFormalisationController() *BusinessFormalisationController {
 
 	// Set custom hooks
 	controller.SetBeforeStore(func(ctx http.Context, data map[string]interface{}) error {
+		// MSME portal users may only create records for their own MSME
+		if err := auth.RequireSmeAccessForData(ctx, data, true); err != nil {
+			return err
+		}
+
 		// Set created_by from authenticated user
 		var user models.User
 		if err := facades.Auth(ctx).User(&user); err == nil && user.ID > 0 {
@@ -73,6 +83,11 @@ func NewBusinessFormalisationController() *BusinessFormalisationController {
 	})
 
 	controller.SetBeforeUpdate(func(ctx http.Context, id uint, data map[string]interface{}) error {
+		// MSME portal users may not move a record to another MSME
+		if err := auth.RequireSmeAccessForData(ctx, data, false); err != nil {
+			return err
+		}
+
 		// Any custom logic before updating a business_formalisation
 		return nil
 	})
@@ -93,6 +108,11 @@ func (c *BusinessFormalisationController) StoreOrUpdate(ctx http.Context) http.R
 	var data map[string]interface{}
 	if err := ctx.Request().Bind(&data); err != nil {
 		return c.BadRequestResponse(ctx, "Invalid request body", nil)
+	}
+
+	// MSME portal users may only upsert their own MSME's record
+	if err := auth.RequireSmeAccessForData(ctx, data, true); err != nil {
+		return c.ForbiddenResponse(ctx, "Access denied")
 	}
 
 	// Set created_by from authenticated user

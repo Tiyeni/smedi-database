@@ -3,6 +3,7 @@ import { MailIcon, PlusCircleIcon, Command, type LucideIcon } from "lucide-react
 import { Link, router, usePage } from '@inertiajs/react'
 import { useEffect } from 'react'
 import { usePermissions } from "@/contexts/PermissionsContext"
+import { useUI } from "@/contexts/UIContext"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -36,6 +37,7 @@ export function NavMain({
 }) {
   const { url } = usePage();
   const { canPerformAction } = usePermissions();
+  const { openMessages } = useUI();
 
   // Check if a menu item is active based on current URL
   const isActive = (itemUrl: string) => {
@@ -67,21 +69,27 @@ export function NavMain({
     canPerformAction('events', 'create') ||
     canPerformAction('procurement_notices', 'create');
 
+  // Items listed in the menu (the primary CTA is rendered separately as a button), and the
+  // subset that can be navigated to with a keyboard shortcut. Hints and handler must use the
+  // same list, otherwise the numbers are off by one.
+  const listedItems = items.filter(item => item.variant !== 'primary');
+  const shortcutItems = listedItems.filter(item => item.url && item.url !== '#' && !item.action);
+
   // Keyboard shortcuts for navigation items (Cmd/Ctrl + 1-9)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey) {
         const key = parseInt(e.key);
-        if (key >= 1 && key <= 9 && items[key - 1]) {
+        if (key >= 1 && key <= 9 && shortcutItems[key - 1]) {
           e.preventDefault();
-          router.visit(items[key - 1].url);
+          router.visit(shortcutItems[key - 1].url);
         }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [items]);
+  }, [shortcutItems]);
 
   return (
     <SidebarGroup>
@@ -100,9 +108,10 @@ export function NavMain({
               size="icon"
               className="h-9 w-9 shrink-0 group-data-[collapsible=icon]:opacity-0"
               variant="outline"
+              onClick={openMessages}
             >
               <MailIcon />
-              <span className="sr-only">Inbox</span>
+              <span className="sr-only">Messages</span>
             </Button>
           </SidebarMenuItem>
         </SidebarMenu> : canCreateAnything && (
@@ -122,22 +131,22 @@ export function NavMain({
                   <DropdownMenuLabel>Create New</DropdownMenuLabel>
                   <DropdownMenuSeparator />
                   {canPerformAction('smes', 'create') && (
-                    <DropdownMenuItem onClick={() => router.visit('/smes/create')}>
+                    <DropdownMenuItem onClick={() => router.visit('/admin/smes?create=1')}>
                       MSME
                     </DropdownMenuItem>
                   )}
                   {canPerformAction('bdsps', 'create') && (
-                    <DropdownMenuItem onClick={() => router.visit('/bdsps/create')}>
+                    <DropdownMenuItem onClick={() => router.visit('/admin/bdsps?create=1')}>
                       BDSP
                     </DropdownMenuItem>
                   )}
                   {canPerformAction('events', 'create') && (
-                    <DropdownMenuItem onClick={() => router.visit('/events/create')}>
+                    <DropdownMenuItem onClick={() => router.visit('/admin/events?create=1')}>
                       Event
                     </DropdownMenuItem>
                   )}
                   {canPerformAction('procurement_notices', 'create') && (
-                    <DropdownMenuItem onClick={() => router.visit('/procurements/create')}>
+                    <DropdownMenuItem onClick={() => router.visit('/admin/procurement-notices?create=1')}>
                       Procurement
                     </DropdownMenuItem>
                   )}
@@ -147,16 +156,18 @@ export function NavMain({
                 size="icon"
                 className="h-9 w-9 shrink-0 group-data-[collapsible=icon]:opacity-0"
                 variant="outline"
+                onClick={openMessages}
               >
                 <MailIcon />
-                <span className="sr-only">Inbox</span>
+                <span className="sr-only">Messages</span>
               </Button>
             </SidebarMenuItem>
           </SidebarMenu>
         )}
         <SidebarMenu>
-          {items.filter(item => item.variant !== 'primary').map((item, index) => {
+          {listedItems.map((item) => {
             const active = isActive(item.url);
+            const shortcutIndex = shortcutItems.indexOf(item);
             return (
               <SidebarMenuItem key={item.title}>
                 <Link href={item.url}>
@@ -166,10 +177,10 @@ export function NavMain({
                   >
                     {item.icon && <item.icon />}
                     <span>{item.title}</span>
-                    {index < 9 && (
+                    {shortcutIndex >= 0 && shortcutIndex < 9 && (
                       <kbd className="ml-auto pointer-events-none inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium opacity-100 group-data-[collapsible=icon]:hidden">
                         <Command className="h-3 w-3" />
-                        {index + 1}
+                        {shortcutIndex + 1}
                       </kbd>
                     )}
                   </SidebarMenuButton>

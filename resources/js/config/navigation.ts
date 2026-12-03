@@ -9,7 +9,6 @@ import {
     FileIcon,
     FileTextIcon,
     FolderIcon,
-    HelpCircleIcon,
     LayoutDashboardIcon, NotebookTabsIcon, NotepadText, PercentSquareIcon, PersonStandingIcon,
     SettingsIcon,
     ShieldIcon, User2Icon,
@@ -157,12 +156,6 @@ export const navigationConfig: NavigationConfig = {
             url: "/admin/users",
             icon: UsersIcon,
             requireSuperAdmin: true,
-        },
-        {
-            title: "Get Help",
-            url: "#",
-            icon: HelpCircleIcon,
-            // Help is always accessible
         },
     ],
     documents: [

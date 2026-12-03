@@ -69,7 +69,7 @@ app:
     port: 5432
     database: "smedi_db"
     username: "admin"
-    password: "postgrespw"
+    password: ""  # Set via CD secret (never commit)
     sslmode: "disable"
     pool:
       max: 450
@@ -78,7 +78,7 @@ app:
   redis:
     enabled: true
     host: "redis-master.data.svc.cluster.local"
-    password: "ErMAXAXYYX"
+    password: ""  # Set via CD secret (never commit)
     port: 6379
     database: 0
     ttl: 86400
@@ -89,7 +89,7 @@ app:
   admin:
     name: "Admin"
     email: "admin@dartsmw.com"
-    password: "changeme123"  # Change this!
+    password: ""  # Set via CD secret (never commit)
 
   logging:
     level: "debug"

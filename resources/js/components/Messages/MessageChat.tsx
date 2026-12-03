@@ -22,6 +22,9 @@ import { useMessages, MessageUser, Message, Conversation } from "@/contexts/Mess
 import { usePresence } from "@/contexts/PresenceContext";
 import { OnlineIndicator } from "@/components/ui/online-indicator";
 
+// Message editing is disabled until PUT /api/messages/{id} exists (see routes/api.go).
+const MESSAGE_EDITING_ENABLED: boolean = false;
+
 // Use MessageUser for compatibility
 type User = MessageUser;
 
@@ -277,7 +280,7 @@ export function MessageChat({ currentUser, conversation, className, onComposeCli
                 <div className="space-y-3">
                   {dateMessages.map((message) => {
                     const isCurrentUser = message.sender_id === currentUser.id;
-                    const canEdit = isCurrentUser && !message.is_edited && 
+                    const canEdit = MESSAGE_EDITING_ENABLED && isCurrentUser && !message.is_edited &&
                       (new Date().getTime() - new Date(message.created_at).getTime()) < 15 * 60 * 1000; // 15 minutes
 
                     return (

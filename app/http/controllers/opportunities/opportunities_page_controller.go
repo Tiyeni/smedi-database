@@ -216,28 +216,15 @@ func (c *OpportunitiesPageController) ShowInterest(ctx http.Context) http.Respon
 		})
 	}
 
-	// Get SME identifier
-	smeIdentifier := sme.UsmeNumber
-	if smeIdentifier == "" {
-		smeIdentifier = fmt.Sprintf("%d", sme.ID)
+	// The MSME must be eligible: same rules as the opportunities list.
+	if reason := c.interestIneligibility(&opportunity, sme); reason != "" {
+		return ctx.Response().Status(403).Json(map[string]interface{}{
+			"error": reason,
+		})
 	}
 
-	// Check if already interested
-	for _, interestedSme := range opportunity.InterestedSmes {
-		if interestedSme == smeIdentifier {
-			return ctx.Response().Status(200).Json(map[string]interface{}{
-				"message":            "Already showing interest",
-				"has_shown_interest": true,
-				"interested_count":   len(opportunity.InterestedSmes),
-			})
-		}
-	}
-
-	// Add SME to interested list
-	opportunity.InterestedSmes = append(opportunity.InterestedSmes, smeIdentifier)
-
-	// Update the opportunity
-	if _, err := facades.Orm().Query().Model(&opportunity).Update("interested_smes", opportunity.InterestedSmes); err != nil {
+	added, count, err := services.AddProcurementInterest(opportunity.ID, smeInterestIdentifier(sme))
+	if err != nil {
 		facades.Log().Error("Error updating opportunity interest", map[string]interface{}{
 			"error":          err.Error(),
 			"opportunity_id": opportunityID,
@@ -248,10 +235,14 @@ func (c *OpportunitiesPageController) ShowInterest(ctx http.Context) http.Respon
 		})
 	}
 
+	message := "Interest shown successfully"
+	if !added {
+		message = "Already showing interest"
+	}
 	return ctx.Response().Status(200).Json(map[string]interface{}{
-		"message":            "Interest shown successfully",
+		"message":            message,
 		"has_shown_interest": true,
-		"interested_count":   len(opportunity.InterestedSmes),
+		"interested_count":   count,
 	})
 }
 
@@ -288,23 +279,8 @@ func (c *OpportunitiesPageController) WithdrawInterest(ctx http.Context) http.Re
 		})
 	}
 
-	// Get SME identifier
-	smeIdentifier := sme.UsmeNumber
-	if smeIdentifier == "" {
-		smeIdentifier = fmt.Sprintf("%d", sme.ID)
-	}
-
-	// Remove SME from interested list
-	newInterestedSmes := make([]string, 0)
-	for _, interestedSme := range opportunity.InterestedSmes {
-		if interestedSme != smeIdentifier {
-			newInterestedSmes = append(newInterestedSmes, interestedSme)
-		}
-	}
-	opportunity.InterestedSmes = newInterestedSmes
-
-	// Update the opportunity
-	if _, err := facades.Orm().Query().Model(&opportunity).Update("interested_smes", opportunity.InterestedSmes); err != nil {
+	count, err := services.RemoveProcurementInterest(opportunity.ID, smeInterestIdentifier(sme))
+	if err != nil {
 		facades.Log().Error("Error updating opportunity interest", map[string]interface{}{
 			"error":          err.Error(),
 			"opportunity_id": opportunityID,
@@ -318,6 +294,45 @@ func (c *OpportunitiesPageController) WithdrawInterest(ctx http.Context) http.Re
 	return ctx.Response().Status(200).Json(map[string]interface{}{
 		"message":            "Interest withdrawn successfully",
 		"has_shown_interest": false,
-		"interested_count":   len(opportunity.InterestedSmes),
+		"interested_count":   count,
 	})
+}
+
+// smeInterestIdentifier is the value stored in procurement_notices.interested_smes for an MSME.
+func smeInterestIdentifier(sme *models.Sme) string {
+	if sme.UsmeNumber != "" {
+		return sme.UsmeNumber
+	}
+	return fmt.Sprintf("%d", sme.ID)
+}
+
+// interestIneligibility returns why the MSME may not show interest in the opportunity, or ""
+// if it may. Mirrors the filtering in Index: published, currently open, minimum formalisation
+// score met, and the MSME's district qualifies.
+func (c *OpportunitiesPageController) interestIneligibility(opp *models.ProcurementNotice, sme *models.Sme) string {
+	if !opp.IsPublished {
+		return "Opportunity not found"
+	}
+	now := time.Now()
+	if !(opp.CloseDate.StdTime().After(now) && opp.OpenDate.StdTime().Before(now)) {
+		return "This opportunity is not open"
+	}
+
+	score := 0
+	if formalisation, _ := c.smeService.GetBusinessFormalisation(sme.ID); formalisation != nil {
+		score = formalisation.FormalisationScore
+	}
+	if score < opp.MinimumQualifyingScore {
+		return "Your formalisation score does not meet this opportunity's minimum"
+	}
+
+	if len(opp.QualifyingDistricts) > 0 && sme.District != nil && *sme.District != "" {
+		for _, d := range opp.QualifyingDistricts {
+			if d == *sme.District {
+				return ""
+			}
+		}
+		return "Your district does not qualify for this opportunity"
+	}
+	return ""
 }

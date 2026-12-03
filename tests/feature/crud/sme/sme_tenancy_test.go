@@ -370,3 +370,26 @@ func (s *SmeTenancyTestSuite) TestStaffPagesRedirectPortalUsers() {
 	s.Equal(http.StatusConflict, resp.StatusCode)
 	s.Equal("/portal", resp.Header.Get("X-Inertia-Location"))
 }
+
+func (s *SmeTenancyTestSuite) TestAmendmentsOnlyForOwnSme() {
+	defer facades.Orm().Query().Exec("DELETE FROM applications")
+
+	status, _ := s.request("POST", "/api/applications/amendment", map[string]interface{}{
+		"sme_id":        s.otherSmeID,
+		"change_reason": "hijack",
+	})
+	s.Equal(http.StatusForbidden, status)
+
+	status, _ = s.request("GET", fmt.Sprintf("/api/applications/amendment/pending/%d", s.otherSmeID), nil)
+	s.Equal(http.StatusForbidden, status)
+
+	count, err := facades.Orm().Query().Table("applications").Where("sme_id = ?", s.otherSmeID).Count()
+	s.Nil(err)
+	s.Zero(count)
+
+	status, body := s.request("POST", "/api/applications/amendment", map[string]interface{}{
+		"sme_id":        s.ownSmeID,
+		"change_reason": "update details",
+	})
+	s.Equal(http.StatusCreated, status, "%v", body)
+}

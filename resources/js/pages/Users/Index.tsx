@@ -44,6 +44,8 @@ import {
 } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Mail, Copy } from 'lucide-react';
 
 interface Sme {
   id: number;
@@ -72,6 +74,16 @@ export default function UsersIndex({
   const [smes, setSmes] = useState<Sme[]>([]);
   const [isLoadingSmes, setIsLoadingSmes] = useState(false);
   const [isAssigning, setIsAssigning] = useState(false);
+
+  // Welcome email dialog states
+  const [showWelcomeEmailDialog, setShowWelcomeEmailDialog] = useState(false);
+  const [isGeneratingWelcome, setIsGeneratingWelcome] = useState(false);
+  const [welcomeEmailData, setWelcomeEmailData] = useState<{
+    name: string;
+    username: string;
+    password: string;
+    loginUrl: string;
+  } | null>(null);
 
   // Update user filters with roles
   const updatedUserFilters = userFilters.map(filter => {
@@ -234,12 +246,89 @@ export default function UsersIndex({
     }
   };
 
+  // Handle "Send Welcome Email": generates a fresh password for the user and
+  // opens a copyable welcome email dialog (mirrors the application-approval flow).
+  const handleSendWelcomeEmailClick = async (user: User) => {
+    if (isGeneratingWelcome) return;
+
+    const confirmMessage = `This will generate a NEW password for ${user.name}, replacing their current one. Continue?`;
+    if (!confirm(confirmMessage)) return;
+
+    setIsGeneratingWelcome(true);
+    try {
+      const response = await fetch(`/api/users/${user.id}/send-welcome`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+      });
+
+      const data = await response.json();
+
+      if (response.ok) {
+        setWelcomeEmailData({
+          name: data.data?.user?.name || user.name,
+          username: data.data?.user?.email || user.email,
+          password: data.data?.user?.password || '',
+          loginUrl: window.location.origin + '/login',
+        });
+        setShowWelcomeEmailDialog(true);
+      } else {
+        toast.error(data.message || 'Failed to generate welcome email');
+      }
+    } catch (error) {
+      console.error('Error generating welcome email:', error);
+      toast.error('Failed to generate welcome email');
+    } finally {
+      setIsGeneratingWelcome(false);
+    }
+  };
+
+  // Generate welcome email text
+  const generateWelcomeEmail = () => {
+    if (!welcomeEmailData) return '';
+
+    return `Subject: Welcome to the SMEDI Database - Your Account Details
+
+Dear ${welcomeEmailData.name},
+
+An account has been created for you on the SMEDI Database.
+
+Your account details:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Username: ${welcomeEmailData.username}
+Password: ${welcomeEmailData.password}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+You can log in using the following link:
+${welcomeEmailData.loginUrl}
+
+For security reasons, we recommend changing your password after your first login.
+
+If you have any questions or need assistance, please don't hesitate to contact our support team.
+
+Best regards,
+SMEDI Team`;
+  };
+
+  const handleCopyWelcomeEmail = async () => {
+    try {
+      await navigator.clipboard.writeText(generateWelcomeEmail());
+      toast.success('Welcome email copied to clipboard');
+    } catch (error) {
+      toast.error('Failed to copy to clipboard');
+    }
+  };
+
   // Create additional actions using the extracted handlers
-  // Activate/Deactivate, Reset Password, Impersonate and Send Welcome Email are hidden until
-  // their API routes exist (and, for the email actions, until mail is configured). Activation
-  // can be changed from the edit form.
+  // Activate/Deactivate, Reset Password and Impersonate are hidden until their API routes
+  // exist. Activation can be changed from the edit form. Send Welcome Email is enabled: it
+  // generates a fresh password and opens a copyable welcome email dialog.
   const additionalActions = createUserAdditionalActions({
     onAssignToSme: permissions.canEdit ? handleAssignToSmeClick : undefined,
+    onSendWelcomeEmail: permissions.canEdit ? handleSendWelcomeEmailClick : undefined,
   });
 
   // Custom form wrappers to include roles
@@ -327,6 +416,38 @@ export default function UsersIndex({
             </Button>
             <Button onClick={handleAssignToSme} disabled={isAssigning || !selectedSmeId}>
               {isAssigning ? 'Assigning...' : 'Assign to MSME'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Welcome Email Dialog */}
+      <Dialog open={showWelcomeEmailDialog} onOpenChange={setShowWelcomeEmailDialog}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Mail className="h-5 w-5" />
+              Welcome Email Preview
+            </DialogTitle>
+            <DialogDescription>
+              A new password was generated for {welcomeEmailData?.name}. Copy this welcome
+              email and send it to them — the password is shown only once.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <Textarea
+              value={generateWelcomeEmail()}
+              readOnly
+              className="min-h-[400px] font-mono text-sm"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowWelcomeEmailDialog(false)}>
+              Close
+            </Button>
+            <Button onClick={handleCopyWelcomeEmail}>
+              <Copy className="h-4 w-4 mr-2" />
+              Copy to Clipboard
             </Button>
           </DialogFooter>
         </DialogContent>

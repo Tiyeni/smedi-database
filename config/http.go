@@ -90,9 +90,10 @@ func init() {
 		// long-lived streams (it cancels SSE connections), so it is disabled here.
 		// The per-request timeout is applied by middleware.RequestTimeout instead.
 		"request_timeout": 0,
-		// Per-request handler timeout in seconds (use higher value for testing with bcrypt).
-		// Streaming endpoints such as /api/sse/stream are exempt.
-		"handler_timeout": config.Env("HTTP_REQUEST_TIMEOUT", 3),
+		// Per-request handler timeout in seconds. Streaming endpoints such as /api/sse/stream are
+		// exempt. A timed-out handler is answered with 408 but keeps running in the background, so
+		// this is a safety net for stuck requests, not a performance budget.
+		"handler_timeout": config.Env("HTTP_REQUEST_TIMEOUT", 30),
 
 		// HTTP Client Configuration
 		"client": map[string]any{

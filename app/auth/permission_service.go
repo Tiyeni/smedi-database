@@ -161,12 +161,14 @@ func (s *PermissionService) AssignRole(user *models.User, roleSlug string, assig
 		}
 	}
 
-	// Deactivate all existing active roles for this user
-	_, err = facades.Orm().Query().Model(&models.UserRole{}).
-		Where("user_id = ? AND is_active = ?", user.ID, true).
-		Update("is_active", false)
+	// Replace the user's other role assignments (a user holds one role at a time). They must be
+	// hard-deleted: User.Roles is a GORM many2many relation, and GORM ignores is_active and
+	// deleted_at on join tables, so deactivated rows would still grant the old role.
+	_, err = facades.Orm().Query().
+		Where("user_id = ? AND (role_id <> ? OR deleted_at IS NOT NULL)", user.ID, role.ID).
+		ForceDelete(&models.UserRole{})
 	if err != nil {
-		return fmt.Errorf("failed to deactivate existing roles: %w", err)
+		return fmt.Errorf("failed to remove existing roles: %w", err)
 	}
 
 	// Create or reactivate user-role assignment
@@ -220,8 +222,8 @@ func (s *PermissionService) RemoveRole(user *models.User, roleSlug string, remov
 		return fmt.Errorf("role not found: %w", err)
 	}
 
-	// Remove user-role assignment
-	_, err = facades.Orm().Query().Where("user_id = ? AND role_id = ?", user.ID, role.ID).Delete(&models.UserRole{})
+	// Remove user-role assignment (hard delete: see AssignRole)
+	_, err = facades.Orm().Query().Where("user_id = ? AND role_id = ?", user.ID, role.ID).ForceDelete(&models.UserRole{})
 	if err != nil {
 		return fmt.Errorf("failed to remove role: %w", err)
 	}

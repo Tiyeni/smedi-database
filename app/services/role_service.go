@@ -218,10 +218,12 @@ func (s *RoleService) AssignPermissions(roleID uint, permissionIDs []uint, scope
 		return fmt.Errorf("failed to begin transaction: %v", err)
 	}
 
-	// Remove existing permissions
+	// Remove existing permissions. This must be a hard delete: Role.Permissions is a GORM
+	// many2many relation, and GORM ignores deleted_at on join tables, so soft-deleted rows
+	// would keep showing up (one extra copy of every permission per save).
 	_, err = tx.Table("role_permissions").
 		Where("role_id = ?", roleID).
-		Delete(&models.RolePermission{})
+		ForceDelete(&models.RolePermission{})
 	if err != nil {
 		tx.Rollback()
 		return fmt.Errorf("failed to remove existing permissions: %v", err)

@@ -77,6 +77,8 @@ func (kernel Kernel) Migrations() []schema.Migration {
 		&migrations.AddScoreComponentsToBusinessFormalisation{},
 		&migrations.M20260112090000UpdateUsmeDistrictCodes{},
 		&migrations.M20260119100000ExpandPhoneNumberFields{},
+		&migrations.M20261204100000PurgeStaleRolePermissions{},
+		&migrations.M20261204100100RepairUserRoleAssignments{},
 	}
 }
 func (kernel Kernel) Seeders() []seeder.Seeder {

@@ -89,8 +89,31 @@ func (receiver *SetupRBAC) upgradeExistingUsers(ctx console.Context) error {
 		return fmt.Errorf("failed to fetch existing users: %w", err)
 	}
 
+	// This command runs on every deploy, so it must only give a role to users who have none.
+	// Re-assigning users who already hold a role would replace it (e.g. turning every approved
+	// MSME applicant, whose legacy role is "User", from sme-user into member).
+	var assigned []struct {
+		UserID uint `gorm:"column:user_id"`
+	}
+	if err := facades.Orm().Query().
+		Table("user_roles").
+		Select("DISTINCT user_id").
+		Where("is_active = ?", true).
+		Where("deleted_at IS NULL").
+		Scan(&assigned); err != nil {
+		return fmt.Errorf("failed to load existing role assignments: %w", err)
+	}
+	hasRole := make(map[uint]bool, len(assigned))
+	for _, a := range assigned {
+		hasRole[a.UserID] = true
+	}
+
 	upgraded := 0
 	for _, user := range users {
+		if hasRole[user.ID] {
+			continue
+		}
+
 		var targetRole string
 
 		// Map legacy roles to RBAC roles

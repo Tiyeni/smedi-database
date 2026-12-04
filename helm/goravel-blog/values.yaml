@@ -218,6 +218,12 @@ app:
     level: "info"
     channel: "stack"
 
+  # HTTP configuration
+  http:
+    # Seconds a request may run before it is answered with 408 (streaming endpoints are exempt).
+    # Keep this below the ingress proxy-read-timeout.
+    requestTimeout: 30
+
 # =============================================================================
 # Health Checks
 # =============================================================================

@@ -194,10 +194,11 @@ func (c *PermissionsController) Revoke(ctx http.Context) http.Response {
 		})
 	}
 
-	// Remove role-permission assignment
+	// Remove role-permission assignment (hard delete: GORM many2many preloads of
+	// Role.Permissions ignore deleted_at on the join table)
 	_, err = facades.Orm().Query().
 		Where("role_id = ? AND permission_id = ?", roleID, permission.ID).
-		Delete(&models.RolePermission{})
+		ForceDelete(&models.RolePermission{})
 
 	if err != nil {
 		return ctx.Response().Json(http.StatusInternalServerError, map[string]string{

@@ -181,14 +181,15 @@ func (s *UserService) AssignRole(userID uint, roleID uint) error {
 	return nil
 }
 
-// GetAllRoles retrieves all available roles
+// GetAllRoles retrieves all available roles for the role pickers and filters on the users page.
+// Permissions are deliberately not preloaded: the page only needs each role's id, name and slug.
 func (s *UserService) GetAllRoles() ([]models.Role, error) {
 	facades.Log().Info("GetAllRoles called")
 
 	var roles []models.Role
 	err := facades.Orm().Query().
 		Model(&models.Role{}).
-		With("Permissions").
+		Order("level DESC").
 		Find(&roles)
 
 	if err != nil {

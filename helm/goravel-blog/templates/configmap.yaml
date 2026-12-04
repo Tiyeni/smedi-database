@@ -65,6 +65,9 @@ data:
   APP_PORT: "3000"
   GRPC_HOST: ""
 
+  # HTTP configuration
+  HTTP_REQUEST_TIMEOUT: {{ dig "http" "requestTimeout" 30 .Values.app | quote }}
+
   # Logging configuration
   LOG_LEVEL: {{ .Values.app.logging.level | default "info" | quote }}
   LOG_CHANNEL: {{ .Values.app.logging.channel | default "stack" | quote }}

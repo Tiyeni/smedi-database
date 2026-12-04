@@ -161,7 +161,7 @@ export const createUserAdditionalActions = (callbacks: {
   onDeactivate?: (id: number) => void;
   onResetPassword?: (id: number) => void;
   onImpersonate?: (id: number) => void;
-  onSendWelcomeEmail?: (id: number) => void;
+  onSendWelcomeEmail?: (user: User) => void;
   onAssignToSme?: (user: User) => void;
 }): CrudAction<User>[] => {
   const actions: CrudAction<User>[] = [];
@@ -210,7 +210,7 @@ export const createUserAdditionalActions = (callbacks: {
       key: 'send-welcome',
       label: 'Send Welcome Email',
       icon: <UserIcon className="h-4 w-4 text-blue-500" />,
-      onClick: (user: User) => callbacks.onSendWelcomeEmail!(user.id),
+      onClick: (user: User) => callbacks.onSendWelcomeEmail!(user),
       disabled: (user: User) => !user.is_active,
     });
   }

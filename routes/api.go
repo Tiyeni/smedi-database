@@ -259,6 +259,7 @@ func Api(router route.Router) {
 		protectedRouter.Put("/users/{id}", userController.Update)
 		protectedRouter.Delete("/users/{id}", userController.Delete)
 		protectedRouter.Post("/users/{id}/assign-sme", userController.AssignToSme)
+		protectedRouter.Post("/users/{id}/send-welcome", userController.SendWelcomeEmail)
 		// protectedRouter.Get("/users/roles", userController.GetRoles) // TODO: implement
 
 		// Messaging routes

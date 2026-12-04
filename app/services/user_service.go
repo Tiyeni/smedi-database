@@ -237,6 +237,17 @@ func (s *UserService) UpdatePassword(userID uint, newPassword string) error {
 	return err
 }
 
+// GenerateAndSetPassword generates a new cryptographically random password for the
+// user, persists its hash, and returns the plaintext password once so it can be
+// shown to an admin (e.g. in a welcome email). The previous password is overwritten.
+func (s *UserService) GenerateAndSetPassword(userID uint) (string, error) {
+	newPassword := generateRandomPassword(12)
+	if err := s.UpdatePassword(userID, newPassword); err != nil {
+		return "", err
+	}
+	return newPassword, nil
+}
+
 // GetUserStatistics returns statistics about users
 func (s *UserService) GetUserStatistics() (map[string]interface{}, error) {
 	var stats struct {

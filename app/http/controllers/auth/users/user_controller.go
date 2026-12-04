@@ -158,6 +158,69 @@ func (c *UserController) AssignToSme(ctx http.Context) http.Response {
 	})
 }
 
+// SendWelcomeEmail generates a fresh random password for an existing user,
+// persists it (overwriting the old one), and returns the credentials once so an
+// admin can copy them into a welcome email. This mirrors the application-approval
+// flow, which is the only way plaintext credentials can be surfaced for an account
+// (stored passwords are hashed and cannot be recovered).
+func (c *UserController) SendWelcomeEmail(ctx http.Context) http.Response {
+	// Check authentication and authorization
+	permHelper := auth.GetPermissionHelper()
+	currentUser, err := permHelper.RequireAuthentication(ctx)
+	if err != nil {
+		return ctx.Response().Json(http.StatusUnauthorized, map[string]interface{}{
+			"message": "Unauthorized",
+		})
+	}
+
+	if !currentUser.IsSuperAdminUser() {
+		return ctx.Response().Json(http.StatusForbidden, map[string]interface{}{
+			"message": "Super admin access required",
+		})
+	}
+
+	// Get user ID from URL
+	userID := ctx.Request().RouteInt("id")
+	if userID == 0 {
+		return ctx.Response().Json(http.StatusBadRequest, map[string]interface{}{
+			"message": "Invalid user ID",
+		})
+	}
+
+	// Fetch the user
+	var user models.User
+	if err := facades.Orm().Query().Where("id = ?", userID).First(&user); err != nil {
+		return ctx.Response().Json(http.StatusNotFound, map[string]interface{}{
+			"message": "User not found",
+		})
+	}
+
+	// Generate and persist a new password, returning the plaintext once
+	newPassword, err := c.userService.GenerateAndSetPassword(user.ID)
+	if err != nil {
+		return ctx.Response().Json(http.StatusInternalServerError, map[string]interface{}{
+			"message": fmt.Sprintf("Failed to generate credentials: %v", err),
+		})
+	}
+
+	facades.Log().Info("Welcome email credentials generated", map[string]interface{}{
+		"user_id":      user.ID,
+		"generated_by": currentUser.ID,
+	})
+
+	return ctx.Response().Json(http.StatusOK, map[string]interface{}{
+		"message": fmt.Sprintf("Welcome credentials generated for %s", user.Name),
+		"data": map[string]interface{}{
+			"user": map[string]interface{}{
+				"id":       user.ID,
+				"name":     user.Name,
+				"email":    user.Email,
+				"password": newPassword,
+			},
+		},
+	})
+}
+
 // splitName splits a full name into first name and last name
 func splitName(fullName string) []string {
 	parts := make([]string, 2)
